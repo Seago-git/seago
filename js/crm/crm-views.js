@@ -1,1497 +1,1481 @@
 /**
- * SEAGÖ CRM — Core Views & Screen Renderers
- * 6 Main Modules:
- * 1. Overview  2. Leads  3. Customers  4. Inbox  5. Tasks  6. Integrations
- * Plus Two-Column Customer Details Interface.
- * Pure JavaScript · ES5 Compatible.
+ * Seagö CRM screens.
+ * Routes (handled by admin.js → SeagoCRM.renderCrmScreen):
+ *   #/crm/overview · #/crm/leads[/id] · #/crm/customers[/id] · #/crm/followups
+ *   #/crm/inbox[/conversationId] · #/crm/integrations · #/crm/team
  */
 (function (global) {
   "use strict";
 
-  var UI = global.SeagoCrmUI;
-  var API = global.SeagoCrmApi;
-  var State = global.SeagoCrmState;
-
-  var cEl = UI.createEl;
-  var esc = UI.escapeHtml;
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // 1. OVERVIEW DASHBOARD VIEW
-  // ═════════════════════════════════════════════════════════════════════════
-  function renderOverview(container) {
-    container.innerHTML = "";
-    var wrap = cEl("div", { className: "crm-view-wrap" });
-
-    // Header
-    var header = cEl("div", { className: "crm-view-header" });
-    header.innerHTML = [
-      '<div class="crm-vh-left">',
-      '  <div class="crm-breadcrumbs"><span>CRM</span> <span class="crm-bc-sep">/</span> <span class="crm-bc-active">Overview</span></div>',
-      '  <h1 class="crm-vh-title">Executive Sales Overview</h1>',
-      '  <p class="crm-vh-sub">Consolidated customer enquiries, active conversations, pipeline progression, and follow-ups.</p>',
-      '</div>',
-      '<div class="crm-vh-actions">',
-      '  <button type="button" class="btn btn-secondary btn-sm" id="crmExportAllBtn">Export CSV</button>',
-      '  <button type="button" class="btn btn-primary btn-sm" id="crmNewLeadQuickBtn">+ Add Enquiry</button>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(header);
-
-    // Development Mode Banner
-    wrap.appendChild(UI.renderDemoModeBanner());
-
-    // Fetch real stored entities dynamically
-    Promise.all([
-      API.leads.list(),
-      API.tasks.list(),
-      API.conversations.list()
-    ]).then(function (results) {
-      var leads = (results[0] && results[0].data) || [];
-      var tasks = (results[1] && results[1].data) || [];
-      var convs = (results[2] && results[2].data) || [];
-
-      var totalLeads = leads.length;
-      var newLeads = leads.filter(function (l) { return (l.stage || l.status) === "new"; }).length;
-      var activeConvs = convs.filter(function (c) { return !c.is_resolved && c.status !== "resolved"; }).length;
-      var qualLeads = leads.filter(function (l) { return (l.stage || l.status) === "qualified"; }).length;
-      var followupsDue = tasks.filter(function (t) { return t.status === "pending"; }).length;
-      var ordersWon = leads.filter(function (l) { return (l.stage || l.status) === "won"; }).length;
-
-      // 6 Main KPI Cards
-      var kpiGrid = cEl("div", { className: "crm-kpi-grid-6" });
-      kpiGrid.appendChild(UI.renderKpiCard("Total Enquiries", totalLeads, "Across all channels", UI.ICONS.website, "kpi-navy"));
-      kpiGrid.appendChild(UI.renderKpiCard("New Leads", newLeads, "Awaiting first response", UI.ICONS.direct, "kpi-blue"));
-      kpiGrid.appendChild(UI.renderKpiCard("Active Conversations", activeConvs, "Live customer threads", UI.ICONS.whatsapp, "kpi-cyan"));
-      kpiGrid.appendChild(UI.renderKpiCard("Qualified Leads", qualLeads, "Commercial fit validated", '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>', "kpi-success"));
-      kpiGrid.appendChild(UI.renderKpiCard("Follow-ups Due", followupsDue, followupsDue === 0 ? "All tasks up to date" : followupsDue + " pending actions", '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>', "kpi-orange"));
-      kpiGrid.appendChild(UI.renderKpiCard("Orders Won", ordersWon, "Commercial contracts closed", '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16A34A" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg>', "kpi-green"));
-      wrap.appendChild(kpiGrid);
-
-      // 2-Column Dashboard Below Metrics
-      var dashCols = cEl("div", { className: "crm-dash-columns" });
-
-      // Left Column: Sales Pipeline & Enquiries by Source
-      var leftCol = cEl("div", { className: "crm-dash-col" });
-
-      // Dynamic Pipeline Funnel Calculation
-      var stages = [
-        { key: "new", label: "New", color: "#0284C7" },
-        { key: "contacted", label: "Contacted", color: "#7C3AED" },
-        { key: "qualified", label: "Qualified", color: "#2563EB" },
-        { key: "quotation", label: "Quotation / Demo", color: "#D97706" },
-        { key: "negotiation", label: "Negotiation", color: "#EA580C" },
-        { key: "won", label: "Won", color: "#16A34A" },
-        { key: "lost", label: "Lost / On Hold", color: "#64748B" }
-      ];
-
-      var pipeCard = cEl("div", { className: "crm-card" });
-      var funnelRows = stages.map(function (s) {
-        var count = leads.filter(function (l) { return (l.stage || l.status) === s.key; }).length;
-        var pct = totalLeads > 0 ? Math.round((count / totalLeads) * 100) : 0;
-        return [
-          '<div class="crm-funnel-row">',
-          '  <span class="funnel-label">' + esc(s.label) + '</span>',
-          '  <div class="funnel-bar-wrap"><div class="funnel-bar" style="width:' + (count > 0 ? Math.max(pct, 12) : 0) + '%; background:' + s.color + ';"></div></div>',
-          '  <span class="funnel-val">' + count + ' ' + (count === 1 ? 'Lead' : 'Leads') + '</span>',
-          '</div>'
-        ].join("");
-      }).join("");
-
-      pipeCard.innerHTML = [
-        '<div class="crm-card-head"><h3 class="crm-card-title">Sales Pipeline Overview</h3><span class="crm-card-badge">7 Stages</span></div>',
-        '<div class="crm-pipeline-funnel">' + funnelRows + '</div>'
-      ].join("");
-      leftCol.appendChild(pipeCard);
-
-      // Enquiries by Source (Dynamic)
-      var sources = [
-        { key: "whatsapp", label: "WhatsApp Business", icon: UI.ICONS.whatsapp, color: "#25D366" },
-        { key: "website", label: "Website Form", icon: UI.ICONS.website, color: "#0284C7" },
-        { key: "instagram", label: "Instagram DM", icon: UI.ICONS.instagram, color: "#E1306C" },
-        { key: "facebook", label: "Facebook Lead Ads", icon: UI.ICONS.facebook, color: "#1877F2" },
-        { key: "linkedin", label: "LinkedIn Lead Sync", icon: UI.ICONS.linkedin, color: "#0A66C2" }
-      ];
-
-      var sourcesCard = cEl("div", { className: "crm-card" });
-      var sourceRows = sources.map(function (src) {
-        var count = leads.filter(function (l) {
-          var srcVal = (l.channel || l.source || "").toLowerCase();
-          return srcVal.indexOf(src.key) !== -1;
-        }).length;
-        var pct = totalLeads > 0 ? Math.round((count / totalLeads) * 100) : 0;
-        return [
-          '<div class="crm-ch-row">',
-          '  <div class="ch-left">' + src.icon + '<span>' + esc(src.label) + '</span></div>',
-          '  <div class="ch-bar-wrap"><div class="ch-bar" style="width:' + (count > 0 ? Math.max(pct, 8) : 0) + '%; background:' + src.color + ';"></div></div>',
-          '  <span class="ch-count">' + count + ' (' + pct + '%)</span>',
-          '</div>'
-        ].join("");
-      }).join("");
-
-      sourcesCard.innerHTML = [
-        '<div class="crm-card-head"><h3 class="crm-card-title">Enquiries by Source</h3><span class="crm-card-badge">Channels</span></div>',
-        '<div class="crm-channel-breakdown">' + sourceRows + '</div>'
-      ].join("");
-      leftCol.appendChild(sourcesCard);
-
-      dashCols.appendChild(leftCol);
-
-      // Right Column: Recent Activity, Pending Follow-ups, Team Assignments
-      var rightCol = cEl("div", { className: "crm-dash-col" });
-
-      // Pending Follow-ups (Dynamic)
-      var actionsCard = cEl("div", { className: "crm-card" });
-      var pendingTasks = tasks.filter(function (t) { return t.status === "pending"; });
-      var tasksHtml = "";
-
-      if (pendingTasks.length === 0) {
-        tasksHtml = '<div style="padding:28px 16px;text-align:center;color:#64748B;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-bottom:8px;opacity:0.6;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg><p style="margin:0;font-size:13px;">No pending follow-ups scheduled.</p></div>';
-      } else {
-        tasksHtml = pendingTasks.slice(0, 3).map(function (t) {
-          return [
-            '<div class="crm-action-item">',
-            '  <div class="act-badge act-urgent">' + esc(t.due_date || "DUE SOON") + '</div>',
-            '  <div class="act-info"><h4>' + esc(t.title) + '</h4><p>' + esc(t.description || t.assigned_to) + '</p></div>',
-            '  <button class="btn btn-sm btn-outline-primary act-btn" onclick="location.hash=\'#/crm/tasks\'">View</button>',
-            '</div>'
-          ].join("");
-        }).join("");
-      }
-
-      actionsCard.innerHTML = [
-        '<div class="crm-card-head"><h3 class="crm-card-title">Pending Follow-ups</h3><span class="crm-card-badge ' + (pendingTasks.length > 0 ? 'crm-badge-urgent' : '') + '">' + pendingTasks.length + ' Pending</span></div>',
-        '<div class="crm-actions-list">' + tasksHtml + '</div>'
-      ].join("");
-      rightCol.appendChild(actionsCard);
-
-      // Recent Customer Activity (Dynamic)
-      var actCard = cEl("div", { className: "crm-card" });
-      var actHtml = "";
-
-      if (leads.length === 0) {
-        actHtml = '<div style="padding:28px 16px;text-align:center;color:#64748B;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-bottom:8px;opacity:0.6;"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg><p style="margin:0;font-size:13px;">No customer activity recorded yet.</p></div>';
-      } else {
-        actHtml = leads.slice(0, 4).map(function (l) {
-          var name = esc(l.name || l.customer_name || "Customer");
-          var comp = esc(l.company || "Direct");
-          var req = esc(l.product_model || l.requirements || "Commercial Inbound");
-          var time = UI.formatTimeAgo(l.last_activity_at || l.last_activity || l.created_at);
-          return [
-            '<div class="recent-act-row">',
-            '  <div class="act-dot dot-cyan"></div>',
-            '  <div class="act-desc"><strong>' + name + '</strong> (' + comp + ') — ' + req + '</div>',
-            '  <span class="act-time">' + time + '</span>',
-            '</div>'
-          ].join("");
-        }).join("");
-      }
-
-      actCard.innerHTML = [
-        '<div class="crm-card-head"><h3 class="crm-card-title">Recent Customer Activity</h3><span class="crm-card-badge">Live Stream</span></div>',
-        '<div class="crm-recent-act-list">' + actHtml + '</div>'
-      ].join("");
-      rightCol.appendChild(actCard);
-
-      // Team Assignments (Dynamic)
-      var teamReps = ["Anand R.", "Priya M.", "Divya K."];
-      var teamCard = cEl("div", { className: "crm-card" });
-      var teamRows = teamReps.map(function (rep) {
-        var initials = rep.split(" ").map(function (w) { return w[0]; }).join("");
-        var assignedCount = leads.filter(function (l) { return (l.assigned_to || l.assigned_employee) === rep; }).length;
-        return [
-          '<div class="crm-team-row">',
-          '  <div class="team-user"><div class="team-avatar">' + esc(initials) + '</div><div><strong>' + esc(rep) + '</strong><div class="team-sub">Commercial &amp; Tourism Accounts</div></div></div>',
-          '  <span class="team-count"><strong>' + assignedCount + '</strong> ' + (assignedCount === 1 ? 'Enquiry' : 'Enquiries') + '</span>',
-          '</div>'
-        ].join("");
-      }).join("");
-
-      teamCard.innerHTML = [
-        '<div class="crm-card-head"><h3 class="crm-card-title">Team Assignments</h3><span class="crm-card-badge">Active Reps</span></div>',
-        '<div class="crm-team-list">' + teamRows + '</div>'
-      ].join("");
-      rightCol.appendChild(teamCard);
-
-      dashCols.appendChild(rightCol);
-      wrap.appendChild(dashCols);
-    });
-
-    container.appendChild(wrap);
-
-    var expBtn = wrap.querySelector("#crmExportAllBtn");
-    if (expBtn) expBtn.addEventListener("click", exportAllCsv);
-    var newBtn = wrap.querySelector("#crmNewLeadQuickBtn");
-    if (newBtn) newBtn.addEventListener("click", openNewInquiryModal);
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // 2. LEADS MANAGEMENT VIEW (Table & Kanban Views)
-  // ═════════════════════════════════════════════════════════════════════════
-  function renderLeads(container, leadId) {
-    if (leadId) {
-      renderCustomerDetails(container, null, leadId);
-      return;
-    }
-
-    container.innerHTML = "";
-    var wrap = cEl("div", { className: "crm-view-wrap" });
-
-    var header = cEl("div", { className: "crm-view-header" });
-    header.innerHTML = [
-      '<div class="crm-vh-left">',
-      '  <div class="crm-breadcrumbs"><span>CRM</span> <span class="crm-bc-sep">/</span> <span class="crm-bc-active">Leads</span></div>',
-      '  <h1 class="crm-vh-title">Lead Management</h1>',
-      '  <p class="crm-vh-sub">Filter, assign, track stages, and inspect customer fleet requirements.</p>',
-      '</div>',
-      '<div class="crm-vh-actions">',
-      '  <div class="crm-view-switcher">',
-      '    <button type="button" class="crm-sw-btn ' + (State.get().leadViewMode === "table" ? "is-active" : "") + '" id="btnLeadViewTable"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>Table</button>',
-      '    <button type="button" class="crm-sw-btn ' + (State.get().leadViewMode === "kanban" ? "is-active" : "") + '" id="btnLeadViewKanban"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><rect x="3" y="3" width="7" height="18"></rect><rect x="14" y="3" width="7" height="18"></rect></svg>Kanban</button>',
-      '  </div>',
-      '  <button type="button" class="btn btn-secondary btn-sm" id="btnExportLeadsCsv">Export CSV</button>',
-      '  <button type="button" class="btn btn-primary btn-sm" id="btnCreateNewLead">+ Add Enquiry</button>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(header);
-
-    // Filter & Search Toolbar
-    var toolbar = cEl("div", { className: "crm-leads-toolbar" });
-    toolbar.innerHTML = [
-      '<div class="crm-tb-left">',
-      '  <input type="text" class="crm-input crm-search-box" id="leadSearchInput" placeholder="Search customer, company, location, motor HP...">',
-      '  <select class="crm-select" id="leadChannelFilter">',
-      '    <option value="all">All Channels</option>',
-      '    <option value="whatsapp">WhatsApp</option>',
-      '    <option value="website">Website Form</option>',
-      '    <option value="instagram">Instagram</option>',
-      '    <option value="facebook">Facebook</option>',
-      '    <option value="linkedin">LinkedIn</option>',
-      '  </select>',
-      '  <select class="crm-select" id="leadStageFilter">',
-      '    <option value="all">All Stages</option>',
-      '    <option value="new">New</option>',
-      '    <option value="contacted">Contacted</option>',
-      '    <option value="qualified">Qualified</option>',
-      '    <option value="quotation">Quotation / Demo</option>',
-      '    <option value="negotiation">Negotiation</option>',
-      '    <option value="won">Won</option>',
-      '    <option value="lost">Lost / On Hold</option>',
-      '  </select>',
-      '</div>',
-      '<div class="crm-tb-right" id="leadBulkActions" style="display:none;">',
-      '  <span class="bulk-count" id="bulkSelectedCount">0 selected</span>',
-      '  <button type="button" class="btn btn-secondary btn-sm" id="btnBulkAssign">Assign Employee</button>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(toolbar);
-
-    var contentArea = cEl("div", { id: "leadsContentArea" });
-    wrap.appendChild(contentArea);
-    container.appendChild(wrap);
-
-    function renderCurrentView() {
-      contentArea.innerHTML = "";
-      var mode = State.get().leadViewMode;
-      var filters = State.get().leadFilters;
-
-      API.leads.list(filters).then(function (res) {
-        var leads = res.data || [];
-        if (mode === "kanban") {
-          renderKanbanPipeline(contentArea, leads);
-        } else {
-          renderLeadsTable(contentArea, leads);
-        }
-      });
-    }
-
-    // ── Table View ──
-    function renderLeadsTable(target, leads) {
-      if (leads.length === 0) {
-        target.appendChild(UI.renderEmptyState("No Leads Found", "Try adjusting your search criteria or channel filters."));
-        return;
-      }
-
-      var card = cEl("div", { className: "crm-table-card" });
-      var table = cEl("table", { className: "crm-table" });
-      table.innerHTML = [
-        '<thead>',
-        '  <tr>',
-        '    <th style="width:36px;"><input type="checkbox" id="chkLeadSelectAll"></th>',
-        '    <th>Customer</th>',
-        '    <th>Company</th>',
-        '    <th>Source</th>',
-        '    <th>Interested Product &amp; Requirements</th>',
-        '    <th>Status</th>',
-        '    <th>Priority</th>',
-        '    <th>Assigned Employee</th>',
-        '    <th>Last Activity</th>',
-        '    <th>Next Follow-up</th>',
-        '    <th style="text-align:right;">Action</th>',
-        '  </tr>',
-        '</thead>',
-        '<tbody id="leadsTableBody"></tbody>'
-      ].join("");
-
-      var tbody = table.querySelector("#leadsTableBody");
-      leads.forEach(function (lead) {
-        var tr = cEl("tr");
-        tr.innerHTML = [
-          '<td><input type="checkbox" class="chk-lead-row" data-id="' + lead.id + '"></td>',
-          '<td><div class="tbl-cust-name"><strong>' + esc(lead.name) + '</strong></div><div class="tbl-cust-sub">' + esc(lead.phone) + '</div></td>',
-          '<td><div class="tbl-cust-name">' + esc(lead.company || "—") + '</div><div class="tbl-cust-sub">' + esc(lead.location) + '</div></td>',
-          '<td>' + UI.renderChannelBadge(lead.channel).outerHTML + '</td>',
-          '<td><div class="tbl-prod">' + esc(lead.product_model) + '</div><div class="tbl-val">' + (lead.vessel_length ? esc(lead.vessel_length) + ' · ' : '') + UI.formatCurrency(lead.estimated_value) + '</div></td>',
-          '<td>' + UI.renderStageBadge(lead.stage).outerHTML + '</td>',
-          '<td>' + UI.renderPriorityBadge(lead.priority).outerHTML + '</td>',
-          '<td><span class="tbl-assignee">' + esc(lead.assigned_to) + '</span></td>',
-          '<td><span class="tbl-act-time">' + UI.formatTimeAgo(lead.last_activity_at) + '</span></td>',
-          '<td><span class="tbl-followup">' + (lead.next_followup ? UI.formatDateShort(lead.next_followup) : "None scheduled") + '</span></td>',
-          '<td style="text-align:right;"><button type="button" class="btn btn-secondary btn-sm btn-open-lead" data-id="' + lead.id + '">View Details &rarr;</button></td>'
-        ].join("");
-
-        tr.addEventListener("click", function (e) {
-          if (e.target.tagName === "INPUT" || e.target.tagName === "BUTTON") return;
-          renderCustomerDetails(container, lead.contact_id, lead.id);
-        });
-
-        tr.querySelector(".btn-open-lead").addEventListener("click", function (e) {
-          e.stopPropagation();
-          renderCustomerDetails(container, lead.contact_id, lead.id);
-        });
-
-        tbody.appendChild(tr);
-      });
-
-      card.appendChild(table);
-      target.appendChild(card);
-
-      // Checkbox multi-select
-      var chkAll = table.querySelector("#chkLeadSelectAll");
-      var rowChks = table.querySelectorAll(".chk-lead-row");
-      var bulkBar = wrap.querySelector("#leadBulkActions");
-      var bulkCount = wrap.querySelector("#bulkSelectedCount");
-
-      function updateBulkBar() {
-        var checked = Array.from(rowChks).filter(function (c) { return c.checked; });
-        if (checked.length > 0) {
-          bulkBar.style.display = "flex";
-          bulkCount.textContent = checked.length + " selected";
-        } else {
-          bulkBar.style.display = "none";
-        }
-      }
-
-      chkAll.addEventListener("change", function () {
-        rowChks.forEach(function (c) { c.checked = chkAll.checked; });
-        updateBulkBar();
-      });
-
-      rowChks.forEach(function (c) {
-        c.addEventListener("change", updateBulkBar);
-      });
-    }
-
-    // ── Kanban View ──
-    function renderKanbanPipeline(target, leads) {
-      var stages = [
-        { key: "new", label: "New", color: "#0284C7" },
-        { key: "contacted", label: "Contacted", color: "#7C3AED" },
-        { key: "qualified", label: "Qualified", color: "#2563EB" },
-        { key: "quotation", label: "Quotation / Demo", color: "#D97706" },
-        { key: "negotiation", label: "Negotiation", color: "#EA580C" },
-        { key: "won", label: "Won", color: "#16A34A" },
-        { key: "lost", label: "Lost / On Hold", color: "#64748B" }
-      ];
-
-      var board = cEl("div", { className: "crm-kanban-board" });
-      stages.forEach(function (stg) {
-        var colLeads = leads.filter(function (l) { return l.stage === stg.key; });
-        var colVal = colLeads.reduce(function (sum, l) { return sum + (l.estimated_value || 0); }, 0);
-
-        var col = cEl("div", { className: "crm-kanban-col" });
-        col.innerHTML = [
-          '<div class="kanban-col-head" style="border-top: 3px solid ' + stg.color + '">',
-          '  <div class="col-title-wrap"><strong>' + esc(stg.label) + '</strong><span class="col-badge">' + colLeads.length + '</span></div>',
-          '  <div class="col-val-total">' + UI.formatCurrency(colVal) + '</div>',
-          '</div>',
-          '<div class="kanban-card-stack"></div>'
-        ].join("");
-
-        var stack = col.querySelector(".kanban-card-stack");
-        colLeads.forEach(function (lead) {
-          var card = cEl("div", { className: "crm-kanban-card", draggable: "true" });
-          card.innerHTML = [
-            '<div class="kb-card-head">' + UI.renderChannelBadge(lead.channel).outerHTML + UI.renderPriorityBadge(lead.priority).outerHTML + '</div>',
-            '<h4 class="kb-cust-name">' + esc(lead.name) + '</h4>',
-            '<div class="kb-cust-sub">' + esc(lead.company || lead.location) + '</div>',
-            '<div class="kb-product-tag">' + esc(lead.product_model) + '</div>',
-            '<div class="kb-card-foot"><strong class="kb-val">' + UI.formatCurrency(lead.estimated_value) + '</strong><span class="kb-assignee">' + esc(lead.assigned_to) + '</span></div>'
-          ].join("");
-
-          card.addEventListener("click", function () {
-            renderCustomerDetails(container, lead.contact_id, lead.id);
-          });
-
-          stack.appendChild(card);
-        });
-
-        board.appendChild(col);
-      });
-
-      target.appendChild(board);
-    }
-
-    // Switcher buttons
-    var btnTable = wrap.querySelector("#btnLeadViewTable");
-    var btnKanban = wrap.querySelector("#btnLeadViewKanban");
-    btnTable.addEventListener("click", function () {
-      btnTable.classList.add("is-active");
-      btnKanban.classList.remove("is-active");
-      State.set("leadViewMode", "table");
-      renderCurrentView();
-    });
-    btnKanban.addEventListener("click", function () {
-      btnKanban.classList.add("is-active");
-      btnTable.classList.remove("is-active");
-      State.set("leadViewMode", "kanban");
-      renderCurrentView();
-    });
-
-    // Search and filter listeners
-    wrap.querySelector("#leadSearchInput").addEventListener("input", function (e) {
-      State.setLeadFilter("search", e.target.value.trim());
-      renderCurrentView();
-    });
-    wrap.querySelector("#leadChannelFilter").addEventListener("change", function (e) {
-      State.setLeadFilter("channel", e.target.value);
-      renderCurrentView();
-    });
-    wrap.querySelector("#leadStageFilter").addEventListener("change", function (e) {
-      State.setLeadFilter("stage", e.target.value);
-      renderCurrentView();
-    });
-    wrap.querySelector("#btnExportLeadsCsv").addEventListener("click", exportAllCsv);
-    wrap.querySelector("#btnCreateNewLead").addEventListener("click", openNewInquiryModal);
-
-    renderCurrentView();
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // 3. CUSTOMER DIRECTORY VIEW
-  // ═════════════════════════════════════════════════════════════════════════
-  function renderCustomers(container, customerId) {
-    if (customerId) {
-      renderCustomerDetails(container, customerId);
-      return;
-    }
-
-    container.innerHTML = "";
-    var wrap = cEl("div", { className: "crm-view-wrap" });
-
-    var header = cEl("div", { className: "crm-view-header" });
-    header.innerHTML = [
-      '<div class="crm-vh-left">',
-      '  <div class="crm-breadcrumbs"><span>CRM</span> <span class="crm-bc-sep">/</span> <span class="crm-bc-active">Customers</span></div>',
-      '  <h1 class="crm-vh-title">Customer Directory</h1>',
-      '  <p class="crm-vh-sub">Consolidated commercial customer accounts across all inbound communication channels.</p>',
-      '</div>',
-      '<div class="crm-vh-actions">',
-      '  <button type="button" class="btn btn-primary btn-sm" id="btnCreateCustomer">+ Add Customer</button>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(header);
-
-    var grid = cEl("div", { className: "crm-contacts-grid" });
-    wrap.appendChild(grid);
-    container.appendChild(wrap);
-
-    API.contacts.list().then(function (res) {
-      var contacts = res.data || [];
-      if (contacts.length === 0) {
-        grid.appendChild(UI.renderEmptyState("No Customers Yet", "When customer inquiries arrive, their accounts will automatically appear here."));
-        return;
-      }
-      contacts.forEach(function (c) {
-        var card = cEl("div", { className: "crm-contact-card" });
-        var initials = c.name.split(" ").map(function (n) { return n[0]; }).join("").substring(0, 2);
-
-        card.innerHTML = [
-          '<div class="cont-card-head">',
-          '  <div class="cont-avatar">' + initials + '</div>',
-          '  <div class="cont-head-meta"><h3 class="cont-name">' + esc(c.name) + '</h3><div class="cont-comp">' + esc(c.company) + '</div></div>',
-          '  <span class="cont-badge-type">' + esc(c.customer_type) + '</span>',
-          '</div>',
-          '<div class="cont-details">',
-          '  <div class="cont-kv"><span>Location:</span> <strong>' + esc(c.location) + '</strong></div>',
-          '  <div class="cont-kv"><span>Phone:</span> <strong>' + esc(c.phone) + '</strong></div>',
-          '  <div class="cont-kv"><span>Email:</span> <strong>' + esc(c.email) + '</strong></div>',
-          '  <div class="cont-kv"><span>Assigned Rep:</span> <strong>' + esc(c.assigned_to) + '</strong></div>',
-          '</div>',
-          '<div class="cont-card-foot">',
-          '  <button type="button" class="btn btn-secondary btn-sm btn-full btn-view-c360" data-id="' + c.id + '">View Customer Details &rarr;</button>',
-          '</div>'
-        ].join("");
-
-        card.querySelector(".btn-view-c360").addEventListener("click", function () {
-          renderCustomerDetails(container, c.id);
-        });
-
-        grid.appendChild(card);
-      });
-    });
-
-    wrap.querySelector("#btnCreateCustomer").addEventListener("click", openNewInquiryModal);
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // 4. TWO-COLUMN CUSTOMER DETAILS INTERFACE (Section 5 Requirement)
-  // ═════════════════════════════════════════════════════════════════════════
-  function renderCustomerDetails(container, contactId, leadId) {
-    container.innerHTML = "";
-    var wrap = cEl("div", { className: "crm-view-wrap" });
-
-    // Header with Back button
-    var header = cEl("div", { className: "crm-view-header" });
-    header.innerHTML = [
-      '<div class="crm-vh-left">',
-      '  <div class="crm-breadcrumbs"><button type="button" class="crm-back-link" id="btnBackToLeads">&larr; Back to Leads</button> <span class="crm-bc-sep">/</span> <span class="crm-bc-active">Customer Profile &amp; Conversation</span></div>',
-      '  <h1 class="crm-vh-title" id="custDetTitle">Customer Details</h1>',
-      '</div>',
-      '<div class="crm-vh-actions">',
-      '  <button type="button" class="btn btn-secondary btn-sm" id="btnScheduleFollowup">+ Schedule Follow-up</button>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(header);
-
-    // Two-Column Container
-    var twoCol = cEl("div", { className: "crm-two-col-layout" });
-
-    // LEFT SIDE: Customer Info, Contact Details, Products, Rep, Notes, Timeline
-    var leftSide = cEl("div", { className: "crm-two-col-left", id: "custLeftCol" });
-    twoCol.appendChild(leftSide);
-
-    // RIGHT SIDE: Conversation History with distinct channel identities & Reply interface
-    var rightSide = cEl("div", { className: "crm-two-col-right", id: "custRightCol" });
-    twoCol.appendChild(rightSide);
-
-    wrap.appendChild(twoCol);
-    container.appendChild(wrap);
-
-    wrap.querySelector("#btnBackToLeads").addEventListener("click", function () {
-      location.hash = "#/crm/leads";
-    });
-    wrap.querySelector("#btnScheduleFollowup").addEventListener("click", openNewTaskModal);
-
-    // Fetch lead & contact data
-    function loadDetails() {
-      var effLeadId = leadId;
-      var effContactId = contactId;
-      if (!effLeadId && effContactId && String(effContactId).indexOf("lead-") === 0) {
-        effLeadId = effContactId;
-        effContactId = null;
-      }
-
-      if (effLeadId) {
-        API.leads.get(effLeadId).then(function (lRes) {
-          var lead = lRes.data || {};
-          var cId = effContactId || lead.contact_id;
-          if (cId) {
-            API.contacts.get(cId).then(function (cRes) {
-              renderTwoColView(lead, cRes.data || lead);
-            });
-          } else {
-            renderTwoColView(lead, lead);
-          }
-        });
-      } else if (effContactId) {
-        API.contacts.get(effContactId).then(function (cRes) {
-          var cust = cRes.data || {};
-          API.leads.list().then(function (lList) {
-            var matchingLead = (lList.data || []).find(function (l) {
-              return l.contact_id === effContactId || (cust.phone && l.phone === cust.phone);
-            }) || {};
-            renderTwoColView(matchingLead, cust);
-          });
-        });
-      } else {
-        // Fallback: load first available lead or contact
-        API.leads.list().then(function (lList) {
-          var leads = lList.data || [];
-          if (leads.length > 0) {
-            renderCustomerDetails(container, null, leads[0].id);
-          } else {
-            API.contacts.list().then(function (cList) {
-              var contacts = cList.data || [];
-              if (contacts.length > 0) {
-                renderCustomerDetails(container, contacts[0].id, null);
-              } else {
-                leftSide.innerHTML = "";
-                rightSide.innerHTML = "";
-                var emptyWrap = cEl("div", { style: { padding: "40px", width: "100%", gridColumn: "1 / -1" } });
-                emptyWrap.appendChild(UI.renderEmptyState("No Customer Selected", "Select a lead or customer from the directory to inspect details.", "+ Add Enquiry", openNewInquiryModal));
-                twoCol.appendChild(emptyWrap);
-              }
-            });
-          }
-        });
-      }
-    }
-
-    function renderTwoColView(lead, cust) {
-      if (!cust || (!cust.name && !lead.name)) {
-        leftSide.innerHTML = "";
-        rightSide.innerHTML = "";
-        var emptyWrap = cEl("div", { style: { padding: "40px", width: "100%", gridColumn: "1 / -1" } });
-        emptyWrap.appendChild(UI.renderEmptyState("Record Not Found", "The requested customer profile could not be located.", "+ Add Enquiry", openNewInquiryModal));
-        twoCol.appendChild(emptyWrap);
-        return;
-      }
-
-      var cName = cust.name || lead.name || "Customer";
-      var cComp = cust.company || lead.company || "Direct Fleet";
-      var cLoc = cust.location || lead.location || "India";
-      var cPhone = cust.phone || lead.phone || "—";
-      var cEmail = cust.email || lead.email || "—";
-      var cStage = lead.stage || "new";
-      var cChannel = lead.channel || cust.channel || "whatsapp";
-      var cVal = lead.estimated_value || 0;
-      var cRep = lead.assigned_to || cust.assigned_to || "Anand R.";
-
-      var titleEl = wrap.querySelector("#custDetTitle");
-      if (titleEl) titleEl.textContent = cName + " (" + (cComp || cLoc) + ")";
-
-      // ── Render LEFT SIDE ──
-      leftSide.innerHTML = [
-        '<div class="crm-card">',
-        '  <div class="crm-card-head"><h3 class="crm-card-title">Customer Information</h3>' + UI.renderStageBadge(cStage).outerHTML + '</div>',
-        '  <div class="c-info-grid">',
-        '    <div class="c-info-item"><span class="c-lbl">Full Name</span><strong>' + esc(cName) + '</strong></div>',
-        '    <div class="c-info-item"><span class="c-lbl">Company / Fleet</span><strong>' + esc(cComp) + '</strong></div>',
-        '    <div class="c-info-item"><span class="c-lbl">Phone Number</span><strong>' + esc(cPhone) + '</strong></div>',
-        '    <div class="c-info-item"><span class="c-lbl">Email Address</span><strong>' + esc(cEmail) + '</strong></div>',
-        '    <div class="c-info-item"><span class="c-lbl">Operating Location</span><strong>' + esc(cLoc) + '</strong></div>',
-        '    <div class="c-info-item"><span class="c-lbl">Customer Category</span><strong>' + esc(cust.customer_type || "Commercial Operator") + '</strong></div>',
-        '    <div class="c-info-item"><span class="c-lbl">Assigned Employee</span><strong>' + esc(cRep) + '</strong></div>',
-        '    <div class="c-info-item"><span class="c-lbl">Primary Source</span>' + UI.renderChannelBadge(cChannel).outerHTML + '</div>',
-        '  </div>',
-        '</div>',
-        '<div class="crm-card" style="margin-top:16px;">',
-        '  <div class="crm-card-head"><h3 class="crm-card-title">Interested Products &amp; Requirements</h3><span class="crm-card-badge" style="color:var(--cyan); font-weight:700;">' + UI.formatCurrency(cVal) + '</span></div>',
-        '  <div class="c-req-box">',
-        '    <div class="c-req-item"><span>Product Model:</span> <strong>' + esc(lead.product_model || "Seagö Electric Outboard") + '</strong></div>',
-        '    <div class="c-req-item"><span>Power Rating:</span> <strong>' + esc(lead.motor_hp || "Custom Sizing") + '</strong></div>',
-        '    <div class="c-req-item"><span>Vessel Length:</span> <strong>' + esc(lead.vessel_length || "Commercial Specification") + '</strong></div>',
-        '    <div class="c-req-item"><span>Seating:</span> <strong>' + (lead.seating_capacity ? lead.seating_capacity + " Persons" : "—") + '</strong></div>',
-        '    <div class="c-req-item"><span>Purchase Timeline:</span> <strong>' + esc(lead.purchase_timeline || "Standard Procurement") + '</strong></div>',
-        '  </div>',
-        '</div>',
-        '<div class="crm-card" style="margin-top:16px;">',
-        '  <div class="crm-card-head"><h3 class="crm-card-title">Internal Commercial Notes</h3></div>',
-        '  <div class="drw-notes-list" id="custNotesList"></div>',
-        '  <div class="drw-add-note">',
-        '    <input type="text" class="crm-input" id="custNoteInput" placeholder="Add note...">',
-        '    <button type="button" class="btn btn-primary btn-sm" id="btnCustAddNote">Add</button>',
-        '  </div>',
-        '</div>',
-        '<div class="crm-card" style="margin-top:16px;">',
-        '  <div class="crm-card-head"><h3 class="crm-card-title">Chronological Activity Timeline</h3></div>',
-        '  <div class="c360-timeline" id="custTimelineList"></div>',
-        '</div>'
-      ].join("");
-
-      // Render notes
-      var nList = leftSide.querySelector("#custNotesList");
-      var notes = lead.notes || cust.notes || [];
-      if (notes.length === 0) {
-        nList.innerHTML = '<div style="color:#64748B;font-size:12.5px;padding:6px 0;">No internal notes recorded yet.</div>';
-      } else {
-        notes.forEach(function (n) {
-          var noteEl = cEl("div", { className: "drw-note-bubble" });
-          noteEl.innerHTML = '<strong>' + esc(n.author) + '</strong> (' + UI.formatTimeAgo(n.created_at) + ')<p>' + esc(n.text) + '</p>';
-          nList.appendChild(noteEl);
-        });
-      }
-
-      leftSide.querySelector("#btnCustAddNote").addEventListener("click", function () {
-        var inp = leftSide.querySelector("#custNoteInput");
-        var txt = inp.value.trim();
-        if (!txt) return;
-        if (lead.id) {
-          API.leads.addNote(lead.id, txt, "Admin").then(function () {
-            inp.value = "";
-            renderCustomerDetails(container, cust.id || contactId, lead.id);
-            UI.showToast("Note added", "success");
-          });
-        } else {
-          inp.value = "";
-          UI.showToast("Note recorded", "success");
-        }
-      });
-
-      // Render Timeline
-      API.contacts.getTimeline(cust.id || lead.contact_id || lead.id).then(function (tRes) {
-        var events = tRes.data || [];
-        var tlList = leftSide.querySelector("#custTimelineList");
-        if (events.length === 0) {
-          tlList.innerHTML = '<div style="color:#64748B;font-size:12.5px;padding:6px 0;">No logged activity.</div>';
-        } else {
-          events.forEach(function (e) {
-            var node = cEl("div", { className: "c360-tl-item" });
-            node.innerHTML = [
-              '<div class="tl-node">' + (UI.ICONS[e.channel] || '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"></circle></svg>') + '</div>',
-              '<div class="tl-content">',
-              '  <div class="tl-head"><strong class="tl-title">' + esc(e.title) + '</strong><span class="tl-time">' + UI.formatDateShort(e.timestamp) + '</span></div>',
-              '  <p class="tl-desc">' + esc(e.description) + '</p>',
-              '</div>'
-            ].join("");
-            tlList.appendChild(node);
-          });
-        }
-      });
-
-      // ── Render RIGHT SIDE: Conversation History with distinct channel identity ──
-      var ch = cChannel;
-      API.conversations.list().then(function (cList) {
-        var allConvs = cList.data || [];
-        var conv = allConvs.find(function (c) {
-          return c.id === lead.conversation_id || c.lead_id === lead.id || (cPhone !== "—" && c.customer_phone === cPhone);
-        });
-
-        rightSide.innerHTML = [
-          '<div class="crm-card crm-conv-pane crm-stream-wrap--' + ch + '">',
-          '  <div class="crm-conv-header crm-conv-header--' + ch + '">',
-          '    <div class="conv-hdr-left">' + (UI.ICONS[ch] || "") + '<div><h3>' + esc(cName) + '</h3><div class="conv-hdr-ch-label">Channel: ' + ch.toUpperCase() + '</div></div></div>',
-          '    <div class="conv-hdr-right">' + UI.renderHandoverBadge(conv ? conv.handover_status : (lead.bot_status || "human_active")).outerHTML + '</div>',
-          '  </div>',
-          '  <div class="crm-chat-stream crm-stream--' + ch + '" id="twoColChatStream"></div>',
-          '  <div class="crm-chat-compose-box">',
-          '    <div class="compose-toolbar"><span class="compose-channel-pill">' + (UI.ICONS[ch] || "") + ' Connected via ' + ch.toUpperCase() + '</span></div>',
-          '    <div class="compose-input-row">',
-          '      <textarea class="crm-compose-textarea" id="twoColReplyInp" placeholder="Type reply to customer..." rows="2"></textarea>',
-          '      <button type="button" class="btn btn-primary crm-send-msg-btn" id="btnTwoColSend">Send</button>',
-          '    </div>',
-          '  </div>',
-          '</div>'
-        ].join("");
-
-        var stream = rightSide.querySelector("#twoColChatStream");
-        var messages = (conv && conv.messages) || [];
-
-        if (messages.length === 0) {
-          stream.innerHTML = '<div style="padding:32px 16px;text-align:center;color:#64748B;font-size:13px;">No message history recorded on this channel yet.<br><span style="font-size:12px;opacity:0.8;">Use the reply box below to send the first direct message.</span></div>';
-        } else {
-          messages.forEach(function (m) {
-            var row = cEl("div", { className: "crm-msg-row crm-msg-" + m.direction + " crm-msg-ch--" + ch });
-            row.innerHTML = [
-              '<div class="crm-msg-bubble">',
-              '  <div class="crm-msg-sender">' + esc(m.sender_name) + '</div>',
-              '  <div class="crm-msg-text">' + esc(m.text) + '</div>',
-              '  <div class="crm-msg-meta"><span>' + esc(m.timestamp) + '</span>' + (m.direction === "outbound" ? '<span class="msg-check" style="display:inline-flex;align-items:center;margin-left:4px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline><polyline points="20 12 15 17 13 15"></polyline></svg></span>' : '') + '</div>',
-              '</div>'
-            ].join("");
-            stream.appendChild(row);
-          });
-        }
-
-        var replyInp = rightSide.querySelector("#twoColReplyInp");
-        var btnSend = rightSide.querySelector("#btnTwoColSend");
-
-        function sendReply() {
-          var val = replyInp.value.trim();
-          if (!val) return;
-          var targetCId = conv ? conv.id : ("conv-" + Date.now());
-          API.conversations.sendMessage(targetCId, val, ch).then(function () {
-            replyInp.value = "";
-            UI.showToast("Message sent to customer", "success");
-            renderCustomerDetails(container, cust.id || contactId, lead.id);
-          });
-        }
-
-        btnSend.addEventListener("click", sendReply);
-        replyInp.addEventListener("keydown", function (e) {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            sendReply();
-          }
-        });
-      });
-    }
-
-    loadDetails();
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // 5. UNIFIED INBOX VIEW (3-Column Layout: WhatsApp, IG, FB, Website)
-  // ═════════════════════════════════════════════════════════════════════════
-  function renderUnifiedInbox(container, conversationId) {
-    container.innerHTML = "";
-    var wrap = cEl("div", { className: "crm-inbox-shell" });
-
-    // Top Header & Channel Filter Pills
-    var topbar = cEl("div", { className: "crm-inbox-topbar" });
-    topbar.innerHTML = [
-      '<div class="crm-inbox-tb-left">',
-      '  <div class="crm-breadcrumbs"><span>CRM</span> <span class="crm-bc-sep">/</span> <span class="crm-bc-active">Unified Inbox</span></div>',
-      '  <h2 class="crm-inbox-title">Sales Conversations</h2>',
-      '</div>',
-      '<div class="crm-inbox-tb-right">',
-      '  <div class="crm-channel-filter-pills" id="inboxChannelPills">',
-      '    <button type="button" class="ch-pill is-active" data-ch="all">All Channels</button>',
-      '    <button type="button" class="ch-pill" data-ch="whatsapp">' + UI.ICONS.whatsapp + ' WhatsApp</button>',
-      '    <button type="button" class="ch-pill" data-ch="instagram">' + UI.ICONS.instagram + ' Instagram</button>',
-      '    <button type="button" class="ch-pill" data-ch="facebook">' + UI.ICONS.facebook + ' Facebook</button>',
-      '    <button type="button" class="ch-pill" data-ch="website">' + UI.ICONS.website + ' Website</button>',
-      '  </div>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(topbar);
-
-    // 3-Column Container
-    var mainCols = cEl("div", { className: "crm-inbox-layout" });
-
-    // LEFT: Conversation list
-    var leftCol = cEl("div", { className: "crm-inbox-col-left" });
-    leftCol.innerHTML = '<div class="crm-inbox-search"><input type="text" class="crm-input" placeholder="Search customer, number..." id="inboxSearchInput"></div><div class="crm-conv-list" id="convListContainer"></div>';
-    mainCols.appendChild(leftCol);
-
-    // CENTRE: Selected conversation stream
-    var centerCol = cEl("div", { className: "crm-inbox-col-center", id: "inboxCenterCol" });
-    mainCols.appendChild(centerCol);
-
-    // RIGHT: Customer info & lead details
-    var rightCol = cEl("div", { className: "crm-inbox-col-right", id: "inboxRightCol" });
-    mainCols.appendChild(rightCol);
-
-    wrap.appendChild(mainCols);
-    container.appendChild(wrap);
-
-    var activeConvId = conversationId || State.get().activeConversationId || "conv-1";
-    var currentFilter = "all";
-    var convListContainer = leftCol.querySelector("#convListContainer");
-
-    function refreshConvList() {
-      convListContainer.innerHTML = "";
-      API.conversations.list(currentFilter).then(function (res) {
-        var convs = res.data || [];
-        if (convs.length === 0) {
-          convListContainer.appendChild(UI.renderEmptyState("No conversations", "No inquiries found for this channel."));
-          return;
-        }
-
-        convs.forEach(function (conv) {
-          var item = cEl("div", {
-            className: "crm-conv-item " + (conv.id === activeConvId ? "is-active" : "")
-          });
-          var initials = conv.customer_name.split(" ").map(function (n) { return n[0]; }).join("").substring(0, 2);
-          item.innerHTML = [
-            '<div class="conv-avatar">' + initials + '<span class="conv-ch-icon">' + (UI.ICONS[conv.channel] || UI.ICONS.website) + '</span></div>',
-            '<div class="conv-meta">',
-            '  <div class="conv-head"><strong class="conv-name">' + esc(conv.customer_name) + '</strong><span class="conv-time">' + UI.formatTimeAgo(conv.last_message_at) + '</span></div>',
-            '  <div class="conv-snippet">' + esc(conv.last_message) + '</div>',
-            '  <div class="conv-foot"><span class="conv-assignee">' + esc(conv.assigned_to) + '</span>' + (conv.unread_count > 0 ? '<span class="conv-unread-dot">' + conv.unread_count + '</span>' : '') + '</div>',
-            '</div>'
-          ].join("");
-
-          item.addEventListener("click", function () {
-            activeConvId = conv.id;
-            State.set("activeConversationId", conv.id);
-            refreshConvList();
-            renderActiveConversation(activeConvId);
-          });
-
-          convListContainer.appendChild(item);
-        });
-
-        renderActiveConversation(activeConvId);
-      });
-    }
-
-    function renderActiveConversation(cId) {
-      centerCol.innerHTML = "";
-      rightCol.innerHTML = "";
-
-      API.conversations.get(cId).then(function (res) {
-        var conv = res.data;
-        if (!conv) {
-          centerCol.appendChild(UI.renderEmptyState("Select Conversation", "Choose an inquiry from the left to view."));
-          return;
-        }
-
-        // Centre Header
-        var chatHead = cEl("div", { className: "crm-chat-header crm-chat-header--" + conv.channel });
-        chatHead.innerHTML = [
-          '<div class="chat-head-left">',
-          '  <span class="chat-ch-icon">' + (UI.ICONS[conv.channel] || UI.ICONS.website) + '</span>',
-          '  <div><h3 class="chat-user-title">' + esc(conv.customer_name) + '</h3><div class="chat-sub">' + esc(conv.customer_phone || conv.customer_handle || "Web Ingestion") + '</div></div>',
-          '</div>',
-          '<div class="chat-head-right">',
-          '  <div class="handover-control" id="handoverToggleWrap"></div>',
-          '  <button type="button" class="btn btn-secondary btn-sm" id="btnResolveConv">' + (conv.is_resolved ? "Reopen" : "Resolve") + '</button>',
-          '</div>'
-        ].join("");
-
-        var hoWrap = chatHead.querySelector("#handoverToggleWrap");
-        hoWrap.appendChild(UI.renderHandoverBadge(conv.handover_status));
-
-        var hoBtn = cEl("button", {
-          className: "btn btn-outline-topbar btn-sm",
-          style: { marginLeft: "8px" },
-          type: "button"
-        }, conv.handover_status === "bot_active" ? "Take Over (Staff)" : "Resume Bot");
-
-        hoBtn.addEventListener("click", function () {
-          var nextStatus = conv.handover_status === "bot_active" ? "human_active" : "bot_active";
-          API.conversations.setHandover(conv.id, nextStatus).then(function () {
-            conv.handover_status = nextStatus;
-            UI.showToast("Handover status updated to: " + nextStatus, "success");
-            renderActiveConversation(conv.id);
-          });
-        });
-        hoWrap.appendChild(hoBtn);
-        centerCol.appendChild(chatHead);
-
-        // Stream
-        var msgStream = cEl("div", { className: "crm-chat-stream crm-stream--" + conv.channel, id: "chatMessageStream" });
-        (conv.messages || []).forEach(function (m) {
-          var row = cEl("div", { className: "crm-msg-row crm-msg-" + m.direction + " crm-msg-ch--" + m.channel });
-          row.innerHTML = [
-            '<div class="crm-msg-bubble">',
-            '  <div class="crm-msg-sender">' + esc(m.sender_name) + '</div>',
-            '  <div class="crm-msg-text">' + esc(m.text) + '</div>',
-            '  <div class="crm-msg-meta"><span class="msg-time">' + esc(m.timestamp) + '</span>' + (m.direction === "outbound" ? '<span class="msg-check" style="display:inline-flex;align-items:center;margin-left:4px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline><polyline points="20 12 15 17 13 15"></polyline></svg></span>' : '') + '</div>',
-            '</div>'
-          ].join("");
-          msgStream.appendChild(row);
-        });
-        centerCol.appendChild(msgStream);
-        setTimeout(function () { msgStream.scrollTop = msgStream.scrollHeight; }, 50);
-
-        // Compose
-        var composeBox = cEl("div", { className: "crm-chat-compose-box" });
-        composeBox.innerHTML = [
-          '<div class="compose-toolbar"><span class="compose-channel-pill">' + (UI.ICONS[conv.channel] || "") + ' Connected via ' + conv.channel.toUpperCase() + '</span></div>',
-          '<div class="compose-input-row">',
-          '  <textarea class="crm-compose-textarea" id="chatReplyInput" placeholder="Type a message to customer..." rows="2"></textarea>',
-          '  <button type="button" class="btn btn-primary crm-send-msg-btn" id="chatSendBtn">Send</button>',
-          '</div>'
-        ].join("");
-
-        var txtArea = composeBox.querySelector("#chatReplyInput");
-        var sendBtn = composeBox.querySelector("#chatSendBtn");
-        function doSend() {
-          var val = txtArea.value.trim();
-          if (!val) return;
-          API.conversations.sendMessage(conv.id, val, conv.channel).then(function () {
-            txtArea.value = "";
-            renderActiveConversation(conv.id);
-            UI.showToast("Message sent to customer", "success");
-          });
-        }
-        sendBtn.addEventListener("click", doSend);
-        txtArea.addEventListener("keydown", function (e) {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            doSend();
-          }
-        });
-        centerCol.appendChild(composeBox);
-
-        // Right Panel: Customer information & lead details
-        rightCol.innerHTML = [
-          '<div class="crm-card">',
-          '  <div class="crm-card-head"><h3 class="crm-card-title">Customer Context</h3><span class="crm-card-badge">' + esc(conv.customer_name) + '</span></div>',
-          '  <div class="ctx-kv-list">',
-          '    <div class="ctx-kv"><span class="ctx-lbl">Channel Source</span><span class="ctx-val">' + UI.renderChannelBadge(conv.channel).outerHTML + '</span></div>',
-          '    <div class="ctx-kv"><span class="ctx-lbl">Assigned Employee</span><span class="ctx-val"><strong>' + esc(conv.assigned_to) + '</strong></span></div>',
-          '    <div class="ctx-kv"><span class="ctx-lbl">Priority</span><span class="ctx-val">' + UI.renderPriorityBadge(conv.priority).outerHTML + '</span></div>',
-          '    <div class="ctx-kv"><span class="ctx-lbl">Phone</span><span class="ctx-val">' + esc(conv.customer_phone || "—") + '</span></div>',
-          '  </div>',
-          '  <div class="ctx-actions-stack">',
-          '    <button type="button" class="btn btn-primary btn-sm btn-full" id="btnRightViewLead">Open Two-Column Customer Details</button>',
-          '    <button type="button" class="btn btn-secondary btn-sm btn-full" id="btnRightAddTask">+ Schedule Follow-up</button>',
-          '  </div>',
-          '</div>'
-        ].join("");
-
-        rightCol.querySelector("#btnRightViewLead").addEventListener("click", function () {
-          renderCustomerDetails(container, conv.contact_id, conv.lead_id);
-        });
-        rightCol.querySelector("#btnRightAddTask").addEventListener("click", openNewTaskModal);
-      });
-    }
-
-    var pills = topbar.querySelectorAll(".ch-pill");
-    pills.forEach(function (p) {
-      p.addEventListener("click", function () {
-        pills.forEach(function (x) { x.classList.remove("is-active"); });
-        p.classList.add("is-active");
-        currentFilter = p.getAttribute("data-ch");
-        refreshConvList();
-      });
-    });
-
-    refreshConvList();
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // 6. TASKS & FOLLOW-UPS VIEW (Section 7 Requirement)
-  // ═════════════════════════════════════════════════════════════════════════
-  function renderTasks(container) {
-    container.innerHTML = "";
-    var wrap = cEl("div", { className: "crm-view-wrap" });
-
-    var header = cEl("div", { className: "crm-view-header" });
-    header.innerHTML = [
-      '<div class="crm-vh-left">',
-      '  <div class="crm-breadcrumbs"><span>CRM</span> <span class="crm-bc-sep">/</span> <span class="crm-bc-active">Tasks &amp; Follow-ups</span></div>',
-      '  <h1 class="crm-vh-title">Follow-up Management</h1>',
-      '  <p class="crm-vh-sub">Phone calls, WhatsApp follow-ups, meetings, product demonstrations, and quotations.</p>',
-      '</div>',
-      '<div class="crm-vh-actions">',
-      '  <button type="button" class="btn btn-primary btn-sm" id="btnAddNewTask">+ Create Task</button>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(header);
-
-    // Filter Tabs: My Tasks, Today, Upcoming, Overdue, Completed
-    var tabFilterRow = cEl("div", { className: "crm-task-filter-pills" });
-    tabFilterRow.innerHTML = [
-      '<button type="button" class="t-pill is-active" data-filter="all">All Tasks</button>',
-      '<button type="button" class="t-pill" data-filter="my">My Tasks</button>',
-      '<button type="button" class="t-pill" data-filter="today">Today</button>',
-      '<button type="button" class="t-pill" data-filter="upcoming">Upcoming</button>',
-      '<button type="button" class="t-pill" data-filter="overdue">Overdue</button>',
-      '<button type="button" class="t-pill" data-filter="completed">Completed</button>'
-    ].join("");
-    wrap.appendChild(tabFilterRow);
-
-    var taskListCard = cEl("div", { className: "crm-card", style: { marginTop: "14px" } });
-    var taskList = cEl("div", { className: "crm-tasks-list-wrap", id: "tasksListArea" });
-    taskListCard.appendChild(taskList);
-    wrap.appendChild(taskListCard);
-    container.appendChild(wrap);
-
-    var currentTaskFilter = "all";
-
-    function refreshTasks() {
-      taskList.innerHTML = "";
-      API.tasks.list().then(function (res) {
-        var tasks = res.data || [];
-        var filtered = tasks.filter(function (t) {
-          if (currentTaskFilter === "completed") return t.status === "completed";
-          if (currentTaskFilter === "overdue") return t.priority === "urgent" || t.priority === "high";
-          if (currentTaskFilter === "my") return t.assigned_to === "Anand R.";
-          return true;
-        });
-
-        if (filtered.length === 0) {
-          taskList.appendChild(UI.renderEmptyState("No Tasks Found", "All tasks in this category are completed."));
-          return;
-        }
-
-        filtered.forEach(function (task) {
-          var item = cEl("div", { className: "crm-task-row " + (task.status === "completed" ? "is-completed" : "") });
-          item.innerHTML = [
-            '<div class="task-chk-col"><input type="checkbox" class="task-chk" ' + (task.status === "completed" ? "checked" : "") + '></div>',
-            '<div class="task-info-col">',
-            '  <h4 class="task-title">' + esc(task.title) + '</h4>',
-            '  <div class="task-meta"><span class="task-type-badge">' + esc(task.task_type.replace(/_/g, " ").toUpperCase()) + '</span> · <span class="task-customer">Customer: ' + esc(task.customer_name || "Commercial Fleet") + '</span> · <span class="task-due">Due: ' + UI.formatDateShort(task.due_date) + '</span></div>',
-            '</div>',
-            '<div class="task-assignee-col"><span class="team-avatar-sm">' + task.assigned_to[0] + '</span> <span>' + esc(task.assigned_to) + '</span></div>',
-            '<div class="task-priority-col">' + UI.renderPriorityBadge(task.priority).outerHTML + '</div>'
-          ].join("");
-
-          var chk = item.querySelector(".task-chk");
-          chk.addEventListener("change", function () {
-            var newStatus = chk.checked ? "completed" : "pending";
-            API.tasks.updateStatus(task.id, newStatus).then(function () {
-              item.classList.toggle("is-completed", chk.checked);
-              UI.showToast("Task marked as: " + newStatus, "success");
-            });
-          });
-
-          taskList.appendChild(item);
-        });
-      });
-    }
-
-    var tPills = tabFilterRow.querySelectorAll(".t-pill");
-    tPills.forEach(function (p) {
-      p.addEventListener("click", function () {
-        tPills.forEach(function (x) { x.classList.remove("is-active"); });
-        p.classList.add("is-active");
-        currentTaskFilter = p.getAttribute("data-filter");
-        refreshTasks();
-      });
-    });
-
-    wrap.querySelector("#btnAddNewTask").addEventListener("click", openNewTaskModal);
-    refreshTasks();
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // 7. INTEGRATIONS PAGE (Section 8 Requirement)
-  // ═════════════════════════════════════════════════════════════════════════
-  function renderIntegrations(container) {
-    container.innerHTML = "";
-    var wrap = cEl("div", { className: "crm-view-wrap" });
-
-    var header = cEl("div", { className: "crm-view-header" });
-    header.innerHTML = [
-      '<div class="crm-vh-left">',
-      '  <div class="crm-breadcrumbs"><span>CRM</span> <span class="crm-bc-sep">/</span> <span class="crm-bc-active">Integrations</span></div>',
-      '  <h1 class="crm-vh-title">Connected Channels &amp; Integrations</h1>',
-      '  <p class="crm-vh-sub">Individual configuration cards for WhatsApp Cloud API, Facebook, Instagram, Web3Forms, LinkedIn, and X.</p>',
-      '</div>'
-    ].join("");
-    wrap.appendChild(header);
-
-    var intGrid = cEl("div", { className: "crm-int-grid" });
-    wrap.appendChild(intGrid);
-
-    API.integrations.list().then(function (res) {
-      var items = res.data || [];
-      items.forEach(function (intItem) {
-        var card = cEl("div", { className: "crm-card crm-int-card" });
-        var statusColor = intItem.status === "connected" ? "#10B981" : intItem.status === "awaiting_approval" ? "#F59E0B" : "#64748B";
-        var statusLabel = intItem.status === "connected" ? "CONNECTED" : intItem.status === "awaiting_approval" ? "AWAITING APPROVAL" : "DISCONNECTED";
-
-        card.innerHTML = [
-          '<div class="int-card-head">',
-          '  <div class="int-card-brand">' + (UI.ICONS[intItem.provider] || UI.ICONS.website) + '<h3>' + esc(intItem.name) + '</h3></div>',
-          '  <span class="int-status-badge" style="background:' + statusColor + '20; color:' + statusColor + '; border:1px solid ' + statusColor + '40;">' + statusLabel + '</span>',
-          '</div>',
-          '<div class="int-card-body">',
-          (intItem.phone_number ? '<div class="int-kv"><span>Phone Number:</span> <strong>' + esc(intItem.phone_number) + '</strong></div>' : ''),
-          (intItem.account_handle ? '<div class="int-kv"><span>Account Handle:</span> <strong>' + esc(intItem.account_handle) + '</strong></div>' : ''),
-          (intItem.page_name ? '<div class="int-kv"><span>Facebook Page:</span> <strong>' + esc(intItem.page_name) + '</strong></div>' : ''),
-          (intItem.last_sync_at ? '<div class="int-kv"><span>Last Sync:</span> <strong>' + UI.formatTimeAgo(intItem.last_sync_at) + '</strong></div>' : ''),
-          (intItem.last_error ? '<div class="int-error-box">' + esc(intItem.last_error) + '</div>' : ''),
-          '  <div class="int-caps-wrap">',
-          (intItem.capabilities || []).map(function (c) { return '<span class="c-tag">' + esc(c) + '</span>'; }).join(""),
-          '  </div>',
-          '</div>',
-          '<div class="int-card-foot" style="display:flex; gap:8px;">',
-          '  <button type="button" class="btn btn-secondary btn-sm btn-test-int" style="flex:1;">Test Connection</button>',
-          '  <button type="button" class="btn btn-primary btn-sm btn-config-int" style="flex:1;" data-provider="' + intItem.provider + '">Configure</button>',
-          '</div>'
-        ].join("");
-
-        card.querySelector(".btn-test-int").addEventListener("click", function () {
-          UI.showToast("Testing connection with " + intItem.name + "...", "info");
-          API.integrations.testConnection(intItem.id).then(function (testRes) {
-            if (testRes.success) {
-              UI.showToast("Connection to " + intItem.name + " verified successfully", "success");
-            } else {
-              UI.showToast("Connection test: " + (testRes.message || "Awaiting credentials from backend engineer"), "error");
-            }
-          });
-        });
-
-        card.querySelector(".btn-config-int").addEventListener("click", function () {
-          openIntegrationConfigModal(intItem, container);
-        });
-
-        intGrid.appendChild(card);
-      });
-    });
-
-    container.appendChild(wrap);
-  }
-
-  function openIntegrationConfigModal(intItem, viewContainer) {
-    var modal = cEl("div", { className: "crm-modal-overlay" });
-    modal.innerHTML = [
-      '<div class="crm-modal-box">',
-      '  <div class="crm-modal-head">',
-      '    <div style="display:flex; align-items:center; gap:8px;">' + (UI.ICONS[intItem.provider] || "") + '<h3>' + esc(intItem.name) + ' Settings</h3></div>',
-      '    <button type="button" class="crm-modal-close" id="intCloseBtn">&times;</button>',
-      '  </div>',
-      '  <div class="crm-modal-body">',
-      '    <div class="form-group"><label>Connection Status</label><input type="text" class="crm-input" value="' + esc(intItem.status ? intItem.status.toUpperCase() : "DISCONNECTED") + '" readonly style="background:#F1F5F9;font-weight:600;"></div>',
-      
-      // WhatsApp Cloud API
-      (intItem.provider === "whatsapp" ? [
-        '<div class="form-group"><label>Meta App ID</label><input type="text" class="crm-input" id="cfgAppId" value="' + esc(intItem.app_id || "") + '" placeholder="e.g. 192837465091827"></div>',
-        '<div class="form-group"><label>WhatsApp Business Account ID (WABA)</label><input type="text" class="crm-input" id="cfgWabaId" value="' + esc(intItem.waba_id || "") + '" placeholder="e.g. waba_seago_marine_99482"></div>',
-        '<div class="form-group"><label>Phone Number ID</label><input type="text" class="crm-input" id="cfgPhoneId" value="' + esc(intItem.phone_number_id || "") + '" placeholder="e.g. 109283746554321"></div>',
-        '<div class="form-group"><label>Permanent System User Token (Masked Server Secret)</label><input type="password" class="crm-input" value="EAAGxxxxxxxxxxxxxxxxxxxxxxxZD" readonly></div>',
-        '<div class="form-group"><label>Inbound Webhook Endpoint</label><input type="text" class="crm-input" value="https://api.seago.in/webhooks/whatsapp" readonly style="background:#F8FAFC;font-family:monospace;font-size:11.5px;"></div>',
-        '<div class="form-group"><label>Automated Chatbot Flow</label>',
-        '  <select class="crm-select" id="cfgBotMode"><option value="active">Active (Automated Greeting &amp; Commercial Qualification)</option><option value="off">Off (Direct Routing to Sales Representatives)</option></select>',
-        '</div>'
-      ].join("") : ''),
-
-      // Facebook Lead Ads
-      (intItem.provider === "facebook" ? [
-        '<div class="form-group"><label>Connected Facebook Page</label><input type="text" class="crm-input" id="cfgFbPage" value="' + esc(intItem.page_name || "Seagö Official Page") + '" placeholder="Page Name or ID"></div>',
-        '<div class="form-group"><label>Meta Ads Account ID</label><input type="text" class="crm-input" id="cfgFbAdAccount" value="' + esc(intItem.ad_account || "") + '" placeholder="e.g. act_827162534"></div>',
-        '<div class="form-group"><label>Lead Gen Webhook Endpoint</label><input type="text" class="crm-input" value="https://api.seago.in/webhooks/meta-leadgen" readonly style="background:#F8FAFC;font-family:monospace;font-size:11.5px;"></div>',
-        '<div class="form-group"><label>Instant Form Sync</label>',
-        '  <select class="crm-select" id="cfgFbSync"><option value="auto">Automatic (Instantly import lead form responses into CRM)</option><option value="manual">Manual Batch Sync</option></select>',
-        '</div>'
-      ].join("") : ''),
-
-      // Instagram Professional
-      (intItem.provider === "instagram" ? [
-        '<div class="form-group"><label>Professional Instagram Handle</label><input type="text" class="crm-input" id="cfgIgHandle" value="' + esc(intItem.account_handle || "@seago.marine") + '" placeholder="@seago.marine"></div>',
-        '<div class="form-group"><label>Instagram Business Account ID</label><input type="text" class="crm-input" id="cfgIgAccId" value="' + esc(intItem.account_id || "") + '" placeholder="e.g. ig_biz_991827364"></div>',
-        '<div class="form-group"><label>Direct Message Webhook Endpoint</label><input type="text" class="crm-input" value="https://api.seago.in/webhooks/instagram-dm" readonly style="background:#F8FAFC;font-family:monospace;font-size:11.5px;"></div>',
-        '<div class="form-group"><label>Sync Capabilities</label>',
-        '  <div style="font-size:12px;color:#475569;margin-top:4px;">Direct Messages, Story Mentions, and Commercial Comments enabled.</div>',
-        '</div>'
-      ].join("") : ''),
-
-      // Website Form Ingestion (Web3Forms)
-      (intItem.provider === "website" ? [
-        '<div class="form-group"><label>Web3Forms Access Key</label><input type="password" class="crm-input" value="a8f4xxxx-xxxx-xxxx-xxxx-xxxxxxxx6b91" readonly></div>',
-        '<div class="form-group"><label>Webhook Receiver URL</label><input type="text" class="crm-input" value="https://api.seago.in/webhooks/web3forms" readonly style="background:#F8FAFC;font-family:monospace;font-size:11.5px;"></div>',
-        '<div class="form-group"><label>Form-to-CRM Field Mapping</label>',
-        '  <div class="crm-field-map-table">',
-        '    <div class="map-row"><span>name</span> &rarr; <strong>Customer Name</strong></div>',
-        '    <div class="map-row"><span>email</span> &rarr; <strong>Email Address</strong></div>',
-        '    <div class="map-row"><span>phone</span> &rarr; <strong>Phone Number</strong></div>',
-        '    <div class="map-row"><span>company</span> &rarr; <strong>Company / Organization</strong></div>',
-        '    <div class="map-row"><span>product</span> &rarr; <strong>Interested Product</strong></div>',
-        '    <div class="map-row"><span>message</span> &rarr; <strong>Enquiry Details</strong></div>',
-        '  </div>',
-        '</div>'
-      ].join("") : ''),
-
-      // LinkedIn Lead Sync
-      (intItem.provider === "linkedin" ? [
-        '<div class="form-group"><label>LinkedIn Organization Name / Vanity</label><input type="text" class="crm-input" id="cfgLiOrg" value="' + esc(intItem.organization || "Seagö") + '" placeholder="Organization Name"></div>',
-        '<div class="form-group"><label>LinkedIn Sponsored Ads Account ID</label><input type="text" class="crm-input" id="cfgLiAd" value="' + esc(intItem.ad_account || "") + '" placeholder="e.g. 509283741"></div>',
-        '<div class="form-group"><label>B2B Lead Gen Forms Webhook</label><input type="text" class="crm-input" value="https://api.seago.in/webhooks/linkedin" readonly style="background:#F8FAFC;font-family:monospace;font-size:11.5px;"></div>',
-        '<div class="form-group"><label>OAuth Permission Status</label><div style="font-size:12px;color:#64748B;">Requires approved Lead Sync partner application. Backend developer handles token exchange.</div></div>'
-      ].join("") : ''),
-
-      // X (Twitter) Developer API
-      (intItem.provider === "x" ? [
-        '<div class="form-group"><label>X Handle / Brand Account</label><input type="text" class="crm-input" id="cfgXHandle" value="' + esc(intItem.account_handle || "@seago_marine") + '" placeholder="@seago_marine"></div>',
-        '<div class="form-group"><label>Developer App Client ID (Masked)</label><input type="password" class="crm-input" value="TWlUxxxxxxxxxxxxxxxxxxx123" readonly></div>',
-        '<div class="form-group"><label>Events Webhook URL</label><input type="text" class="crm-input" value="https://api.seago.in/webhooks/x-events" readonly style="background:#F8FAFC;font-family:monospace;font-size:11.5px;"></div>'
-      ].join("") : ''),
-
-      '  </div>',
-      '  <div class="crm-modal-foot">',
-      '    <button type="button" class="btn btn-secondary btn-sm" id="btnIntCancel">Cancel</button>',
-      '    <button type="button" class="btn btn-primary btn-sm" id="btnIntSave">Save Configuration</button>',
-      '  </div>',
-      '</div>'
-    ].join("");
-
-    modal.querySelector("#intCloseBtn").addEventListener("click", function () { document.body.removeChild(modal); });
-    modal.querySelector("#btnIntCancel").addEventListener("click", function () { document.body.removeChild(modal); });
-    modal.querySelector("#btnIntSave").addEventListener("click", function () {
-      var updates = {};
-      var appIdEl = modal.querySelector("#cfgAppId");
-      if (appIdEl) updates.app_id = appIdEl.value.trim();
-      var wabaIdEl = modal.querySelector("#cfgWabaId");
-      if (wabaIdEl) updates.waba_id = wabaIdEl.value.trim();
-      var phoneIdEl = modal.querySelector("#cfgPhoneId");
-      if (phoneIdEl) updates.phone_number_id = phoneIdEl.value.trim();
-      var fbPageEl = modal.querySelector("#cfgFbPage");
-      if (fbPageEl) updates.page_name = fbPageEl.value.trim();
-      var igHandleEl = modal.querySelector("#cfgIgHandle");
-      if (igHandleEl) updates.account_handle = igHandleEl.value.trim();
-      var liOrgEl = modal.querySelector("#cfgLiOrg");
-      if (liOrgEl) updates.organization = liOrgEl.value.trim();
-      var xHandleEl = modal.querySelector("#cfgXHandle");
-      if (xHandleEl) updates.account_handle = xHandleEl.value.trim();
-
-      API.integrations.update(intItem.id, updates).then(function () {
-        UI.showToast("Configuration saved for " + intItem.name, "success");
-        document.body.removeChild(modal);
-        if (viewContainer) {
-          renderIntegrations(viewContainer);
-        }
-      });
-    });
-
-    document.body.appendChild(modal);
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // MODALS: New Fleet Inquiry & New Task
-  // ═════════════════════════════════════════════════════════════════════════
-  function openNewInquiryModal() {
-    var modal = cEl("div", { className: "crm-modal-overlay" });
-    modal.innerHTML = [
-      '<div class="crm-modal-box">',
-      '  <div class="crm-modal-head"><h3>+ Log New Customer Enquiry</h3><button type="button" class="crm-modal-close" id="newInqClose">&times;</button></div>',
-      '  <div class="crm-modal-body">',
-      '    <div class="form-group"><label>Customer Name *</label><input type="text" class="crm-input" id="inqName" placeholder="e.g. Capt. Rajesh Varma" required></div>',
-      '    <div class="form-group"><label>Company / Organization</label><input type="text" class="crm-input" id="inqCompany" placeholder="e.g. Backwater Cruises"></div>',
-      '    <div class="form-group"><label>Phone Number *</label><input type="tel" class="crm-input" id="inqPhone" placeholder="+91 98470 23145" required></div>',
-      '    <div class="form-group"><label>Location</label><input type="text" class="crm-input" id="inqLocation" placeholder="Kochi, Kerala"></div>',
-      '    <div class="form-group"><label>Interested Product Category</label>',
-      '      <select class="crm-select" id="inqCategory">',
-      '        <option value="Seagö 50 HP (36.8 kW) PMSM Outboard">Seagö 50 HP PMSM Outboard</option>',
-      '        <option value="Seagö 30 HP (22 kW) PMSM Outboard">Seagö 30 HP PMSM Outboard</option>',
-      '        <option value="FREEDOM — 8 Seater Electric FRP Craft">Freedom 8-Seater FRP Boat</option>',
-      '        <option value="ECSTASY — 12 Seater Luxury Tourism Craft">Ecstasy 12-Seater Solar Boat</option>',
-      '        <option value="SUNDECK — 30 Seater Pontoon Boat">Sundeck 30-Seater Pontoon Boat</option>',
-      '      </select>',
-      '    </div>',
-      '    <div class="form-group"><label>Channel Source</label>',
-      '      <select class="crm-select" id="inqChannel">',
-      '        <option value="whatsapp">WhatsApp Business</option>',
-      '        <option value="website">Website Form</option>',
-      '        <option value="instagram">Instagram</option>',
-      '        <option value="facebook">Facebook</option>',
-      '        <option value="direct">Direct Hotline</option>',
-      '      </select>',
-      '    </div>',
-      '    <div class="form-group"><label>Estimated Contract Value (INR)</label><input type="number" class="crm-input" id="inqValue" placeholder="1250000" value="1250000"></div>',
-      '  </div>',
-      '  <div class="crm-modal-foot">',
-      '    <button type="button" class="btn btn-secondary btn-sm" id="btnCancelInq">Cancel</button>',
-      '    <button type="button" class="btn btn-primary btn-sm" id="btnSaveInq">Create Enquiry</button>',
-      '  </div>',
-      '</div>'
-    ].join("");
-
-    modal.querySelector("#newInqClose").addEventListener("click", function () { document.body.removeChild(modal); });
-    modal.querySelector("#btnCancelInq").addEventListener("click", function () { document.body.removeChild(modal); });
-    modal.querySelector("#btnSaveInq").addEventListener("click", function () {
-      var name = modal.querySelector("#inqName").value.trim();
-      var phone = modal.querySelector("#inqPhone").value.trim();
-      if (!name || !phone) {
-        UI.showToast("Please provide Customer Name and Phone Number", "error");
-        return;
-      }
-      var newLead = {
-        name: name,
-        phone: phone,
-        company: modal.querySelector("#inqCompany").value.trim(),
-        location: modal.querySelector("#inqLocation").value.trim(),
-        product_category: "Outboard Motor",
-        product_model: modal.querySelector("#inqCategory").value,
-        channel: modal.querySelector("#inqChannel").value,
-        estimated_value: Number(modal.querySelector("#inqValue").value) || 1000000,
-        stage: "new",
-        assigned_to: "Anand R."
-      };
-      API.leads.create(newLead).then(function () {
-        UI.showToast("Enquiry created: " + name, "success");
-        document.body.removeChild(modal);
-        location.hash = "#/crm/leads";
-      });
-    });
-
-    document.body.appendChild(modal);
-  }
-
-  function openNewTaskModal() {
-    var modal = cEl("div", { className: "crm-modal-overlay" });
-    modal.innerHTML = [
-      '<div class="crm-modal-box">',
-      '  <div class="crm-modal-head"><h3>+ Schedule Follow-up Task</h3><button type="button" class="crm-modal-close" id="taskClose">&times;</button></div>',
-      '  <div class="crm-modal-body">',
-      '    <div class="form-group"><label>Task Title *</label><input type="text" class="crm-input" id="tTitle" placeholder="e.g. Follow up on battery sizing specs" required></div>',
-      '    <div class="form-group"><label>Task Type</label>',
-      '      <select class="crm-select" id="tType">',
-      '        <option value="phone_call">Phone Call</option>',
-      '        <option value="whatsapp_followup">WhatsApp Follow-up</option>',
-      '        <option value="email">Email</option>',
-      '        <option value="meeting">Meeting</option>',
-      '        <option value="product_demo">Product Demonstration</option>',
-      '        <option value="quotation_prep">Quotation Follow-up</option>',
-      '      </select>',
-      '    </div>',
-      '    <div class="form-group"><label>Related Customer</label><input type="text" class="crm-input" id="tCustomer" placeholder="Capt. Rajesh Varma"></div>',
-      '    <div class="form-group"><label>Assigned Staff</label>',
-      '      <select class="crm-select" id="tAssignee">',
-      '        <option value="Anand R.">Anand R.</option>',
-      '        <option value="Divya K.">Divya K.</option>',
-      '        <option value="Priya M.">Priya M.</option>',
-      '      </select>',
-      '    </div>',
-      '    <div class="form-group"><label>Due Date</label><input type="date" class="crm-input" id="tDueDate" value="2026-11-13"></div>',
-      '    <div class="form-group"><label>Priority</label>',
-      '      <select class="crm-select" id="tPriority">',
-      '        <option value="normal">Normal</option>',
-      '        <option value="high">High</option>',
-      '        <option value="urgent">Urgent</option>',
-      '      </select>',
-      '    </div>',
-      '  </div>',
-      '  <div class="crm-modal-foot">',
-      '    <button type="button" class="btn btn-secondary btn-sm" id="btnCancelTask">Cancel</button>',
-      '    <button type="button" class="btn btn-primary btn-sm" id="btnSaveTask">Schedule</button>',
-      '  </div>',
-      '</div>'
-    ].join("");
-
-    modal.querySelector("#taskClose").addEventListener("click", function () { document.body.removeChild(modal); });
-    modal.querySelector("#btnCancelTask").addEventListener("click", function () { document.body.removeChild(modal); });
-    modal.querySelector("#btnSaveTask").addEventListener("click", function () {
-      var title = modal.querySelector("#tTitle").value.trim();
-      if (!title) return;
-      API.tasks.create({
-        title: title,
-        task_type: modal.querySelector("#tType").value,
-        customer_name: modal.querySelector("#tCustomer").value.trim(),
-        assigned_to: modal.querySelector("#tAssignee").value,
-        due_date: modal.querySelector("#tDueDate").value,
-        priority: modal.querySelector("#tPriority").value
-      }).then(function () {
-        UI.showToast("Task scheduled successfully", "success");
-        document.body.removeChild(modal);
-        if (State.get().activeTab === "tasks") {
-          renderTasks(document.getElementById("crmAppRoot"));
-        }
-      });
-    });
-
-    document.body.appendChild(modal);
-  }
-
-  function exportAllCsv() {
-    API.leads.list().then(function (res) {
-      var leads = res.data || [];
-      var headers = ["Lead ID", "Customer Name", "Company", "Phone", "Email", "Location", "Channel", "Product", "Value (INR)", "Stage", "Priority", "Assigned Employee"];
-      var rows = leads.map(function (l) {
-        return [
-          l.id,
-          '"' + (l.name || "").replace(/"/g, '""') + '"',
-          '"' + (l.company || "").replace(/"/g, '""') + '"',
-          '"' + (l.phone || "").replace(/"/g, '""') + '"',
-          '"' + (l.email || "").replace(/"/g, '""') + '"',
-          '"' + (l.location || "").replace(/"/g, '""') + '"',
-          l.channel,
-          '"' + (l.product_model || "").replace(/"/g, '""') + '"',
-          l.estimated_value || 0,
-          l.stage,
-          l.priority,
-          '"' + (l.assigned_to || "").replace(/"/g, '""') + '"'
-        ].join(",");
-      });
-
-      var csvContent = "data:text/csv;charset=utf-8," + headers.join(",") + "\n" + rows.join("\n");
-      var encodedUri = encodeURI(csvContent);
-      var link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
-      link.setAttribute("download", "seago_crm_leads_" + new Date().toISOString().substring(0, 10) + ".csv");
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      UI.showToast("Exported " + leads.length + " leads to CSV", "success");
-    });
-  }
-
-  global.SeagoCrmViews = {
-    renderOverview: renderOverview,
-    renderLeads: renderLeads,
-    renderCustomers: renderCustomers,
-    renderCustomerDetails: renderCustomerDetails,
-    renderUnifiedInbox: renderUnifiedInbox,
-    renderTasks: renderTasks,
-    renderIntegrations: renderIntegrations,
-    openNewInquiryModal: openNewInquiryModal,
-    openNewTaskModal: openNewTaskModal,
-    exportAllCsv: exportAllCsv
+  var WS = global.SeagoWS;
+  var D = global.SeagoCrmData;
+  var el = WS.el;
+
+  var VIEW_KEY = "seago_crm_lead_view";
+  var ui = {
+    leadView: (function () { try { return localStorage.getItem(VIEW_KEY) || "table"; } catch (e) { return "table"; } })(),
+    leadQ: "",
+    leadStage: "all",
+    leadSource: "all",
+    leadOwner: "all",
+    selected: {},
+    custQ: "",
+    custType: "all",
+    fuTab: "due",
+    fuOwner: "all",
+    activityType: "note"
   };
 
+  var current = { action: "", id: "" };
+
+  function root() { return document.getElementById("page-root"); }
+
+  function mount(node) {
+    var r = root();
+    if (!r) return;
+    r.innerHTML = "";
+    r.appendChild(node);
+  }
+
+  function rerender() { renderCrmScreen(current.action, current.id, true); }
+
+  function go(hash) {
+    if (location.hash === hash) rerender();
+    else location.hash = hash;
+  }
+
+  // ---------- Shared bits ----------
+  function stageBadge(key) {
+    var m = D.stageMeta(key);
+    return WS.badge(m.label, m.tone);
+  }
+
+  function priorityBadge(key) {
+    if (!key || key === "normal") return null;
+    var m = D.priorityMeta(key);
+    return WS.badge(m.label, m.tone);
+  }
+
+  function dueChip(dateStr) {
+    var d = WS.dueLabel(dateStr);
+    return el("span", { className: "ws-due ws-due--" + d.tone, html: WS.icon("calendar", 13) + "<span>" + WS.esc(d.text) + "</span>" });
+  }
+
+  function personCell(name, sub, href) {
+    var wrap = el("div", { className: "ws-person" });
+    wrap.appendChild(WS.avatar(name));
+    var t = el("div", { className: "ws-person__text" });
+    t.appendChild(href ? el("a", { href: href, className: "ws-person__name", text: name }) : el("span", { className: "ws-person__name", text: name }));
+    if (sub) t.appendChild(el("span", { className: "ws-person__sub", text: sub }));
+    wrap.appendChild(t);
+    return wrap;
+  }
+
+  function contactActions(rec, small) {
+    var size = small ? "sm" : null;
+    var out = [];
+    if (rec.phone) out.push(WS.btn(small ? "" : "Call", { icon: "phone", href: "tel:" + rec.phone.replace(/[^\d+]/g, ""), size: size, title: "Call " + rec.phone, ariaLabel: "Call" }));
+    var wa = WS.whatsappLink(rec.phone, "Hello " + String(rec.name || "").split(" ")[0] + ", this is the Seagö team.");
+    if (wa) out.push(WS.btn(small ? "" : "WhatsApp", { icon: "chat", href: wa, target: "_blank", size: size, title: "Open WhatsApp chat", ariaLabel: "WhatsApp" }));
+    if (rec.email) out.push(WS.btn(small ? "" : "Email", { icon: "mail", href: "mailto:" + rec.email, size: size, title: "Email " + rec.email, ariaLabel: "Email" }));
+    return out;
+  }
+
+  function ownerLabel(name) { return name || "Unassigned"; }
+
+  function sourceOptions(withAll) {
+    var o = D.SOURCES.map(function (s) { return [s.key, s.label]; });
+    if (withAll) o.unshift(["all", "All sources"]);
+    return o;
+  }
+
+  function stageOptions(withAll) {
+    var o = D.STAGES.map(function (s) { return [s.key, s.label]; });
+    if (withAll) o.unshift(["all", "All stages"]);
+    return o;
+  }
+
+  function priorityOptions() { return D.PRIORITIES.map(function (p) { return [p.key, p.label]; }); }
+
+  function productInput(value) {
+    var listId = "dlProducts" + Math.floor(Math.random() * 1e6);
+    var inp = WS.input("product", value, { list: listId, placeholder: "Pick from the catalogue or type" });
+    var dl = el("datalist", { id: listId });
+    D.productOptions().forEach(function (g) {
+      g.options.forEach(function (n) { dl.appendChild(el("option", { value: n })); });
+    });
+    var wrap = el("div", null, [inp, dl]);
+    wrap.id = "";
+    inp.id = "f_product";
+    return { wrap: wrap, input: inp };
+  }
+
+  function storageNotice() {
+    return WS.notice("CRM data is saved in this browser only, for now. Keep a copy with Settings → Export & Backups. It moves to the Seagö server in a later phase so the whole team sees the same data.", "info", "lock");
+  }
+
+  // ---------- Modals ----------
+  function openLeadModal(prefill, onDone) {
+    prefill = prefill || {};
+    var p = productInput(prefill.product || "");
+    var followCheck = el("input", { type: "checkbox", name: "schedule", className: "ws-check", id: "f_schedule" });
+    followCheck.checked = true;
+    var body = [
+      WS.formGrid([
+        WS.field("Name", WS.input("name", prefill.name, { placeholder: "Customer or contact person", autocomplete: "off" }), { required: true }),
+        WS.field("Company / organisation", WS.input("company", prefill.company)),
+        WS.field("Phone", WS.input("phone", prefill.phone, { type: "tel", placeholder: "+91 …" })),
+        WS.field("Email", WS.input("email", prefill.email, { type: "email" })),
+        WS.field("Location", WS.input("location", prefill.location, { placeholder: "City / harbour / state" })),
+        WS.field("Customer type", WS.select("customer_type", [["", "Choose…"]].concat(D.CUSTOMER_TYPES.map(function (t) { return [t, t]; })), prefill.customer_type || ""))
+      ]),
+      el("h4", { className: "ws-form-section", text: "Enquiry" }),
+      WS.formGrid([
+        WS.field("Source", WS.select("channel", sourceOptions(false), prefill.channel || "phone"), { required: true }),
+        WS.field("Campaign / reference", WS.input("campaign", prefill.campaign, { placeholder: "Optional, e.g. Kerala Feb ad" })),
+        WS.field("Product interest", p.wrap, { className: "" }),
+        WS.field("Quantity", WS.input("quantity", prefill.quantity, { type: "number", min: "1", step: "1", placeholder: "1" })),
+        WS.field("Estimated value (₹)", WS.input("estimated_value", prefill.estimated_value, { type: "number", min: "0", step: "1000", placeholder: "Optional" })),
+        WS.field("Priority", WS.select("priority", priorityOptions(), prefill.priority || "normal")),
+        WS.field("Owner", WS.select("assigned_to", D.ownerOptions(false), prefill.assigned_to !== undefined ? prefill.assigned_to : D.CURRENT_USER)),
+        WS.field("What did they ask for?", WS.textarea("message", prefill.message, { rows: 3, placeholder: "Requirement, boat type, timeline…" }), { full: true })
+      ]),
+      el("div", { className: "ws-inline-check" }, [
+        followCheck,
+        el("label", { "for": "f_schedule", text: "Schedule the first follow-up" }),
+        WS.select("follow_up_type", D.FOLLOWUP_TYPES.map(function (t) { return [t.key, t.label]; }), "call", { className: "ws-input ws-select ws-input--inline", "aria-label": "Follow-up type" }),
+        WS.input("follow_up_date", WS.addDays(WS.today(), 1), { type: "date", className: "ws-input ws-input--inline", "aria-label": "Follow-up date" })
+      ])
+    ];
+    var dupConfirmed = false;
+    WS.modal({
+      title: prefill.contact_id ? "New lead for " + prefill.name : "New lead",
+      size: "lg",
+      body: body,
+      submitLabel: "Save lead",
+      onSubmit: function (v) {
+        if (!v.name) return "Enter the customer's name.";
+        if (!v.phone && !v.email) return "Add a phone number or an email so the team can follow up.";
+        if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) return "That email address doesn't look right.";
+        if (!dupConfirmed && v.phone) {
+          var dup = D.leads().filter(function (l) { return D.isOpen(l) && D.samePhone(l.phone, v.phone); })[0];
+          if (dup) {
+            dupConfirmed = true;
+            return "An open lead with this phone number already exists: " + dup.name + " (" + D.stageMeta(dup.stage).label + "). Press Save lead again to add another one anyway.";
+          }
+        }
+        if (prefill.contact_id) v.contact_id = prefill.contact_id;
+        if (!v.schedule) v.follow_up_date = "";
+        var lead = D.createLead(v);
+        WS.toast("Lead saved: " + lead.name, "success");
+        if (onDone) onDone(lead);
+        else go("#/crm/leads/" + lead.id);
+      }
+    });
+  }
+
+  function openLostModal(lead, onDone) {
+    WS.modal({
+      title: "Mark as lost",
+      subtitle: "Recording why a lead was lost helps spot patterns later.",
+      size: "sm",
+      body: WS.formGrid([
+        WS.field("Reason", WS.select("lost_reason", D.LOST_REASONS.map(function (r) { return [r, r]; }), D.LOST_REASONS[0])),
+        WS.field("Details (optional)", WS.textarea("detail", "", { rows: 2 }))
+      ], 1),
+      submitLabel: "Mark as lost",
+      danger: true,
+      onSubmit: function (v) {
+        D.updateLead(lead.id, { stage: "lost", lost_reason: v.lost_reason });
+        if (v.detail) D.addActivity(lead.id, "note", v.detail);
+        WS.toast(lead.name + " marked as lost", "info");
+        if (onDone) onDone();
+      }
+    });
+  }
+
+  function changeStage(lead, stage, onDone) {
+    if (stage === lead.stage) return;
+    if (stage === "lost") { openLostModal(lead, onDone); return; }
+    D.updateLead(lead.id, { stage: stage });
+    WS.toast(lead.name + " → " + D.stageMeta(stage).label, stage === "won" ? "success" : "info");
+    if (onDone) onDone();
+  }
+
+  function openFollowupModal(existing, preset, onDone) {
+    existing = existing || null;
+    preset = preset || {};
+    var f = existing || {};
+    var openLeads = D.leads().filter(function (l) { return D.isOpen(l) || l.id === (f.lead_id || preset.lead_id); });
+    var leadOpts = [["", "Not linked to a lead"]].concat(openLeads.map(function (l) { return [l.id, l.name + (l.company ? " · " + l.company : "")]; }));
+    WS.modal({
+      title: existing ? "Edit follow-up" : "New follow-up",
+      size: "md",
+      body: WS.formGrid([
+        WS.field("What needs doing?", WS.input("title", f.title || preset.title || "", { placeholder: "e.g. Call to confirm sea-trial date" }), { required: true, full: true }),
+        WS.field("Type", WS.select("type", D.FOLLOWUP_TYPES.map(function (t) { return [t.key, t.label]; }), f.type || preset.type || "call")),
+        WS.field("Lead", WS.select("lead_id", leadOpts, f.lead_id || preset.lead_id || "")),
+        WS.field("Due date", WS.input("due_date", f.due_date || preset.due_date || WS.addDays(WS.today(), 1), { type: "date" }), { required: true }),
+        WS.field("Time (optional)", WS.input("due_time", f.due_time || "", { type: "time" })),
+        WS.field("Owner", WS.select("assigned_to", D.ownerOptions(false), f.assigned_to !== undefined ? f.assigned_to : (preset.assigned_to !== undefined ? preset.assigned_to : D.CURRENT_USER))),
+        WS.field("Priority", WS.select("priority", priorityOptions(), f.priority || "normal")),
+        WS.field("Notes", WS.textarea("notes", f.notes || "", { rows: 2 }), { full: true })
+      ]),
+      submitLabel: existing ? "Save changes" : "Add follow-up",
+      onSubmit: function (v) {
+        if (!v.title) return "Describe the follow-up.";
+        if (!v.due_date) return "Pick a due date.";
+        if (existing) {
+          var lead = v.lead_id ? D.getLead(v.lead_id) : null;
+          v.related_name = lead ? lead.name : (existing.lead_id === v.lead_id ? existing.related_name : "");
+          v.contact_id = lead ? lead.contact_id : existing.contact_id;
+          D.updateFollowup(existing.id, v);
+          WS.toast("Follow-up updated", "success");
+        } else {
+          if (preset.contact_id && !v.lead_id) v.contact_id = preset.contact_id;
+          if (preset.related_name && !v.lead_id) v.related_name = preset.related_name;
+          D.createFollowup(v);
+          WS.toast("Follow-up scheduled for " + WS.fmtDate(v.due_date), "success");
+        }
+        if (onDone) onDone();
+      }
+    });
+  }
+
+  function openCompleteModal(t, onDone) {
+    var next = el("input", { type: "checkbox", name: "schedule_next", className: "ws-check", id: "f_schedule_next" });
+    WS.modal({
+      title: "Complete follow-up",
+      subtitle: t.title,
+      size: "sm",
+      body: [
+        WS.field("Outcome (optional)", WS.textarea("outcome", "", { rows: 3, placeholder: "What happened? e.g. Asked for quotation for 2 × 10 HP" }), { full: true }),
+        el("div", { className: "ws-inline-check" }, [
+          next,
+          el("label", { "for": "f_schedule_next", text: "Schedule the next follow-up on" }),
+          WS.input("next_date", WS.addDays(WS.today(), 3), { type: "date", className: "ws-input ws-input--inline", "aria-label": "Next follow-up date" })
+        ])
+      ],
+      submitLabel: "Mark done",
+      onSubmit: function (v) {
+        D.completeFollowup(t.id, v.outcome);
+        if (v.schedule_next && v.next_date) {
+          D.createFollowup({ title: "Follow up: " + (t.related_name || t.title), type: t.type, due_date: v.next_date, lead_id: t.lead_id, contact_id: t.contact_id, related_name: t.related_name, assigned_to: t.assigned_to, priority: t.priority });
+        }
+        WS.toast("Follow-up done", "success");
+        if (onDone) onDone();
+      }
+    });
+  }
+
+  function openCustomerModal(existing, onDone) {
+    var c = existing || {};
+    WS.modal({
+      title: existing ? "Edit customer" : "Add customer",
+      size: "lg",
+      body: WS.formGrid([
+        WS.field("Name", WS.input("name", c.name), { required: true }),
+        WS.field("Company / organisation", WS.input("company", c.company)),
+        WS.field("Phone", WS.input("phone", c.phone, { type: "tel" })),
+        WS.field("Email", WS.input("email", c.email, { type: "email" })),
+        WS.field("Location", WS.input("location", c.location)),
+        WS.field("Customer type", WS.select("customer_type", [["", "Choose…"]].concat(D.CUSTOMER_TYPES.map(function (t) { return [t, t]; })), c.customer_type || "")),
+        WS.field("GSTIN", WS.input("gstin", c.gstin, { placeholder: "For quotations and invoices", maxlength: "15" })),
+        WS.field("Billing address", WS.textarea("address", c.address, { rows: 2 })),
+        WS.field("Notes", WS.textarea("notes", c.notes, { rows: 2 }), { full: true })
+      ]),
+      submitLabel: existing ? "Save changes" : "Add customer",
+      onSubmit: function (v) {
+        if (!v.name) return "Enter the customer's name.";
+        if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) return "That email address doesn't look right.";
+        if (v.gstin && !/^[0-9A-Z]{15}$/i.test(v.gstin)) return "A GSTIN has 15 letters and digits.";
+        v.gstin = v.gstin.toUpperCase();
+        if (!existing) {
+          var dup = (v.phone || v.email) ? D.findContact(v.phone, v.email) : null;
+          if (dup) return "A customer with this phone or email already exists: " + dup.name + ".";
+          var created = D.createContact(v);
+          WS.toast("Customer added", "success");
+          if (onDone) onDone(created); else go("#/crm/customers/" + created.id);
+          return;
+        }
+        D.updateContact(existing.id, v);
+        WS.toast("Customer updated", "success");
+        if (onDone) onDone();
+      }
+    });
+  }
+
+  // ---------- CSV import ----------
+  var IMPORT_FIELDS = [
+    { key: "name", label: "Name", guess: ["full_name", "full name", "name", "customer name", "contact name", "lead name", "customer"] },
+    { key: "first_name", label: "First name", guess: ["first_name", "first name", "firstname"] },
+    { key: "last_name", label: "Last name", guess: ["last_name", "last name", "lastname", "surname"] },
+    { key: "phone", label: "Phone", guess: ["phone_number", "phone number", "phone", "mobile", "mobile number", "contact number", "whatsapp", "contact"] },
+    { key: "email", label: "Email", guess: ["email", "email address", "e-mail", "mail"] },
+    { key: "company", label: "Company", guess: ["company_name", "company name", "company", "organisation", "organization", "business"] },
+    { key: "location", label: "Location", guess: ["city", "location", "district", "state", "town", "place"] },
+    { key: "product", label: "Product interest", guess: ["product", "product interest", "interest", "model", "requirement", "which_product_are_you_interested_in?"] },
+    { key: "message", label: "Message / notes", guess: ["message", "comments", "comment", "notes", "enquiry", "inquiry", "details", "description"] },
+    { key: "campaign", label: "Campaign", guess: ["campaign_name", "campaign", "ad_name", "form_name", "adset_name"] },
+    { key: "created_at", label: "Date received", guess: ["created_time", "created at", "date", "submitted", "timestamp", "time"] }
+  ];
+
+  function guessHeader(headers, guesses) {
+    var lower = headers.map(function (h) { return h.toLowerCase().replace(/\s+/g, " ").trim(); });
+    for (var g = 0; g < guesses.length; g++) {
+      var idx = lower.indexOf(guesses[g]);
+      if (idx !== -1) return headers[idx];
+    }
+    for (var g2 = 0; g2 < guesses.length; g2++) {
+      for (var i = 0; i < lower.length; i++) if (guesses[g2].length > 3 && lower[i].indexOf(guesses[g2]) !== -1) return headers[i];
+    }
+    return "";
+  }
+
+  function cleanPhone(p) {
+    return String(p || "").replace(/^p:/i, "").trim();
+  }
+
+  function openImportModal() {
+    var parsed = null;
+    var fileInput = el("input", { type: "file", accept: ".csv,.tsv,text/csv,text/tab-separated-values", className: "ws-file", id: "f_csvfile" });
+    var mapBox = el("div", { className: "ws-import-map" });
+    var info = el("div", { className: "ws-hint" });
+    var skipDup = el("input", { type: "checkbox", name: "skip_duplicates", className: "ws-check", id: "f_skipdup" });
+    skipDup.checked = true;
+
+    fileInput.addEventListener("change", function () {
+      var file = fileInput.files && fileInput.files[0];
+      mapBox.innerHTML = "";
+      info.textContent = "";
+      parsed = null;
+      if (!file) return;
+      WS.readFileText(file, function (err, text) {
+        if (err) { info.textContent = "Could not read this file."; return; }
+        parsed = WS.parseCsv(text);
+        if (!parsed.rows.length) { info.textContent = "No rows found. The first row must hold the column names."; parsed = null; return; }
+        info.textContent = parsed.rows.length + " rows found. Check which column goes into each CRM field:";
+        var opts = [["", "— not in file —"]].concat(parsed.headers.map(function (h) { return [h, h]; }));
+        var grid = el("div", { className: "ws-form-grid ws-form-grid--3" });
+        IMPORT_FIELDS.forEach(function (f) {
+          grid.appendChild(WS.field(f.label, WS.select("map_" + f.key, opts, guessHeader(parsed.headers, f.guess))));
+        });
+        mapBox.appendChild(grid);
+      });
+    });
+
+    WS.modal({
+      title: "Import leads from CSV",
+      subtitle: "Works with Meta (Facebook / Instagram) lead downloads, Google Sheets exports and most other lead lists.",
+      size: "lg",
+      body: [
+        WS.field("CSV file", fileInput, { full: true, hint: "In Meta Business Suite: All tools → Instant Forms → Download leads (CSV)." }),
+        info,
+        mapBox,
+        WS.formGrid([
+          WS.field("Source for these leads", WS.select("channel", sourceOptions(false), "facebook")),
+          WS.field("Assign to", WS.select("assigned_to", D.ownerOptions(false), D.CURRENT_USER))
+        ]),
+        el("div", { className: "ws-inline-check" }, [skipDup, el("label", { "for": "f_skipdup", text: "Skip rows whose phone or email is already a lead" })])
+      ],
+      submitLabel: "Import leads",
+      onSubmit: function (v) {
+        if (!parsed) return "Choose a CSV file first.";
+        if (!v.map_name && !v.map_first_name) return "Choose the column that holds the name.";
+        if (!v.map_phone && !v.map_email) return "Choose the phone or email column.";
+        var existing = D.leads();
+        var added = 0, skipped = 0, empty = 0;
+        parsed.rows.forEach(function (r) {
+          function get(k) { return v["map_" + k] ? (r[v["map_" + k]] || "").trim() : ""; }
+          var name = get("name") || (get("first_name") + " " + get("last_name")).trim();
+          var phone = cleanPhone(get("phone"));
+          var email = get("email");
+          if (!name && !phone && !email) { empty++; return; }
+          if (v.skip_duplicates) {
+            var dup = existing.some(function (l) {
+              return (phone && D.samePhone(l.phone, phone)) || (email && l.email && l.email.toLowerCase() === email.toLowerCase());
+            });
+            if (dup) { skipped++; return; }
+          }
+          var created = get("created_at");
+          var createdIso = created && !isNaN(new Date(created).getTime()) ? new Date(created).toISOString() : null;
+          var lead = D.createLead({
+            name: name || phone || email, phone: phone, email: email, company: get("company"),
+            location: get("location"), product: get("product"), message: get("message"),
+            campaign: get("campaign"), channel: v.channel, assigned_to: v.assigned_to, created_at: createdIso
+          }, { importNote: "Imported from CSV (" + D.sourceLabel(v.channel) + ")" });
+          existing.push(lead);
+          added++;
+        });
+        WS.toast(added + " leads imported" + (skipped ? ", " + skipped + " duplicates skipped" : "") + (empty ? ", " + empty + " empty rows ignored" : ""), added ? "success" : "info");
+        go("#/crm/leads");
+      }
+    });
+  }
+
+  function exportLeads(list) {
+    WS.downloadCsv("seago-leads-" + WS.today() + ".csv", list, [
+      ["Name", function (l) { return l.name; }],
+      ["Company", function (l) { return l.company; }],
+      ["Phone", function (l) { return l.phone; }],
+      ["Email", function (l) { return l.email; }],
+      ["Location", function (l) { return l.location; }],
+      ["Customer type", function (l) { return l.customer_type; }],
+      ["Source", function (l) { return D.sourceLabel(l.channel); }],
+      ["Campaign", function (l) { return l.campaign; }],
+      ["Product", function (l) { return l.product; }],
+      ["Quantity", function (l) { return l.quantity; }],
+      ["Estimated value (INR)", function (l) { return l.estimated_value; }],
+      ["Stage", function (l) { return D.stageMeta(l.stage).label; }],
+      ["Lost reason", function (l) { return l.lost_reason; }],
+      ["Priority", function (l) { return D.priorityMeta(l.priority).label; }],
+      ["Owner", function (l) { return l.assigned_to; }],
+      ["Next follow-up", function (l) { var n = D.nextFollowup(l.id); return n ? n.due_date : ""; }],
+      ["Enquiry", function (l) { return l.message; }],
+      ["Created", function (l) { return WS.localDate(new Date(l.created_at)); }]
+    ]);
+  }
+
+  // ======================================================================
+  // OVERVIEW
+  // ======================================================================
+  function renderOverview() {
+    WS.setTitle("CRM · Overview");
+    var m = D.metrics();
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      title: "CRM overview",
+      subtitle: "Your pipeline, follow-ups and new enquiries in one place.",
+      actions: [
+        WS.btn("Import CSV", { icon: "upload", onClick: openImportModal }),
+        WS.btn("New lead", { icon: "plus", variant: "primary", onClick: function () { openLeadModal(); } })
+      ]
+    }));
+    page.appendChild(storageNotice());
+
+    var due = m.overdue.length + m.dueToday.length;
+    var wonValue = m.wonThisMonth.reduce(function (s, l) { return s + (Number(l.estimated_value) || 0); }, 0);
+    page.appendChild(el("div", { className: "ws-kpis" }, [
+      WS.kpi({ label: "Open leads", value: WS.num(m.open), hint: m.newThisWeek + " new in the last 7 days", icon: "target", tone: "blue", href: "#/crm/leads" }),
+      WS.kpi({ label: "Pipeline value", value: WS.moneyShort(m.pipelineValue), hint: "Estimated, open leads", icon: "rupee", tone: "cyan" }),
+      WS.kpi({ label: "Follow-ups due", value: WS.num(due), hint: m.overdue.length ? m.overdue.length + " overdue" : "Nothing overdue", icon: "clock", tone: m.overdue.length ? "red" : "amber", href: "#/crm/followups" }),
+      WS.kpi({ label: "Won this month", value: WS.num(m.wonThisMonth.length), hint: wonValue ? WS.moneyShort(wonValue) + " in orders" : (m.winRate === null ? "No closed leads yet" : "Win rate " + m.winRate + "%"), icon: "trophy", tone: "green" })
+    ]));
+
+    if (!m.total) {
+      page.appendChild(WS.card(null, {}, WS.emptyState({
+        icon: "users",
+        title: "No leads yet",
+        text: "Add your first enquiry by hand, or import a CSV of leads from Facebook / Instagram lead forms. Website enquiries will flow in automatically once the server connection is live.",
+        action: [WS.btn("New lead", { icon: "plus", variant: "primary", onClick: function () { openLeadModal(); } }), WS.btn("Import CSV", { icon: "upload", onClick: openImportModal })]
+      })));
+      mount(page);
+      return;
+    }
+
+    var grid = el("div", { className: "ws-grid ws-grid--2" });
+
+    // Pipeline by stage
+    var maxStage = 1;
+    D.STAGES.forEach(function (s) { maxStage = Math.max(maxStage, m.byStage[s.key]); });
+    var pipe = el("div", { className: "ws-bars" });
+    D.STAGES.forEach(function (s) {
+      var row = el("a", { className: "ws-bar-row", href: "#/crm/leads", title: "Show " + s.label + " leads" });
+      row.addEventListener("click", function () { ui.leadStage = s.key; ui.leadView = "table"; });
+      row.appendChild(el("span", { className: "ws-bar-row__label" }, [WS.dot(s.tone), s.label]));
+      var track = el("span", { className: "ws-bar-row__track" });
+      track.appendChild(el("span", { className: "ws-bar-row__fill ws-fill--" + s.tone, style: { width: Math.max(m.byStage[s.key] ? 4 : 0, Math.round(m.byStage[s.key] / maxStage * 100)) + "%" } }));
+      row.appendChild(track);
+      row.appendChild(el("span", { className: "ws-bar-row__value", text: m.byStage[s.key] }));
+      row.appendChild(el("span", { className: "ws-bar-row__sub", text: m.valueByStage[s.key] ? WS.moneyShort(m.valueByStage[s.key]) : "" }));
+      pipe.appendChild(row);
+    });
+    grid.appendChild(WS.card("Pipeline by stage", { actions: [WS.btn("Board", { icon: "board", size: "sm", onClick: function () { ui.leadView = "board"; saveView(); go("#/crm/leads"); } })] }, pipe));
+
+    // Due follow-ups
+    var dueList = m.overdue.concat(m.dueToday).sort(function (a, b) { return String(a.due_date).localeCompare(String(b.due_date)); });
+    grid.appendChild(WS.card("Due now", { actions: [WS.btn("All follow-ups", { size: "sm", href: "#/crm/followups" })], flush: true },
+      dueList.length ? followupList(dueList.slice(0, 7), rerender) : WS.emptyState({ icon: "check", title: "You're all caught up", text: "No follow-ups are due today.", compact: true })));
+    page.appendChild(grid);
+
+    var grid2 = el("div", { className: "ws-grid ws-grid--2" });
+    // Needs attention: open leads without a scheduled follow-up
+    var unattended = m.unattended.sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); }).slice(0, 6);
+    var ua = el("div", { className: "ws-list" });
+    unattended.forEach(function (l) {
+      var row = el("div", { className: "ws-list__row" });
+      row.appendChild(personCell(l.name, [D.stageMeta(l.stage).label, l.product].filter(Boolean).join(" · "), "#/crm/leads/" + l.id));
+      row.appendChild(el("span", { className: "ws-list__meta", text: "Added " + WS.timeAgo(l.created_at) }));
+      row.appendChild(WS.btn("Schedule", { icon: "calendar", size: "sm", onClick: function () { openFollowupModal(null, { lead_id: l.id, title: "Follow up with " + l.name, assigned_to: l.assigned_to }, rerender); } }));
+      ua.appendChild(row);
+    });
+    grid2.appendChild(WS.card("No follow-up planned", { flush: true },
+      unattended.length ? ua : WS.emptyState({ icon: "check", title: "Every open lead has a next step", compact: true })));
+
+    // Sources
+    var srcKeys = Object.keys(m.bySource).sort(function (a, b) { return m.bySource[b] - m.bySource[a]; });
+    var maxSrc = srcKeys.length ? m.bySource[srcKeys[0]] : 1;
+    var src = el("div", { className: "ws-bars" });
+    srcKeys.forEach(function (k) {
+      var row = el("div", { className: "ws-bar-row" });
+      row.appendChild(el("span", { className: "ws-bar-row__label", text: D.sourceLabel(k) }));
+      var track = el("span", { className: "ws-bar-row__track" });
+      track.appendChild(el("span", { className: "ws-bar-row__fill ws-fill--blue", style: { width: Math.max(4, Math.round(m.bySource[k] / maxSrc * 100)) + "%" } }));
+      row.appendChild(track);
+      row.appendChild(el("span", { className: "ws-bar-row__value", text: m.bySource[k] }));
+      row.appendChild(el("span", { className: "ws-bar-row__sub", text: Math.round(m.bySource[k] / m.total * 100) + "%" }));
+      src.appendChild(row);
+    });
+    grid2.appendChild(WS.card("Where leads come from", { actions: [WS.btn("Lead sources", { size: "sm", href: "#/crm/integrations" })] }, src));
+    page.appendChild(grid2);
+
+    // Recent leads
+    var recent = D.leads().sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); }).slice(0, 6);
+    page.appendChild(WS.card("Latest enquiries", { actions: [WS.btn("All leads", { size: "sm", href: "#/crm/leads" })], flush: true },
+      WS.table([
+        { label: "Lead", render: function (l) { return personCell(l.name, l.company || l.location, "#/crm/leads/" + l.id); } },
+        { label: "Product", className: "ws-hide-sm", render: function (l) { return l.product; } },
+        { label: "Source", className: "ws-hide-sm", render: function (l) { return D.sourceLabel(l.channel); } },
+        { label: "Stage", render: function (l) { return stageBadge(l.stage); } },
+        { label: "Received", className: "ws-nowrap", render: function (l) { return WS.timeAgo(l.created_at); } }
+      ], recent, { onRowClick: function (l) { go("#/crm/leads/" + l.id); } })));
+
+    mount(page);
+  }
+
+  function followupList(list, onChange) {
+    var wrap = el("div", { className: "ws-list" });
+    list.forEach(function (t) {
+      var row = el("div", { className: "ws-list__row ws-fu" + (t.status === "completed" ? " is-done" : "") });
+      var cb = el("input", { type: "checkbox", className: "ws-check ws-check--round", "aria-label": t.status === "completed" ? "Mark as not done" : "Mark as done" });
+      cb.checked = t.status === "completed";
+      cb.addEventListener("change", function () {
+        if (cb.checked) { cb.checked = false; openCompleteModal(t, onChange); }
+        else { D.reopenFollowup(t.id); WS.toast("Follow-up reopened", "info"); onChange(); }
+      });
+      row.appendChild(cb);
+      var txt = el("div", { className: "ws-fu__text" });
+      txt.appendChild(el("div", { className: "ws-fu__title", text: t.title }));
+      var sub = el("div", { className: "ws-fu__sub" });
+      sub.appendChild(WS.badge(D.followupTypeLabel(t.type), "muted"));
+      if (t.lead_id) sub.appendChild(el("a", { href: "#/crm/leads/" + t.lead_id, text: t.related_name || "Lead" }));
+      else if (t.contact_id) sub.appendChild(el("a", { href: "#/crm/customers/" + t.contact_id, text: t.related_name || "Customer" }));
+      else if (t.related_name) sub.appendChild(el("span", { text: t.related_name }));
+      if (t.assigned_to) sub.appendChild(el("span", { className: "ws-muted", text: "· " + t.assigned_to }));
+      if (t.status === "completed" && t.outcome) sub.appendChild(el("span", { className: "ws-muted", text: "· " + t.outcome }));
+      txt.appendChild(sub);
+      row.appendChild(txt);
+      var right = el("div", { className: "ws-fu__right" });
+      if (t.status === "completed") right.appendChild(el("span", { className: "ws-muted ws-small", text: "Done " + WS.timeAgo(t.completed_at) }));
+      else {
+        right.appendChild(priorityBadge(t.priority) || el("span"));
+        right.appendChild(dueChip(t.due_date));
+        if (t.due_time) right.appendChild(el("span", { className: "ws-muted ws-small", text: t.due_time }));
+      }
+      var edit = el("button", { type: "button", className: "ws-icon-btn", title: "Edit", "aria-label": "Edit follow-up", html: WS.icon("edit", 15) });
+      edit.addEventListener("click", function () { openFollowupModal(t, null, onChange); });
+      right.appendChild(edit);
+      row.appendChild(right);
+      wrap.appendChild(row);
+    });
+    return wrap;
+  }
+
+  // ======================================================================
+  // LEADS
+  // ======================================================================
+  function saveView() { try { localStorage.setItem(VIEW_KEY, ui.leadView); } catch (e) {} }
+
+  function filteredLeads(ignoreStage) {
+    var q = ui.leadQ.toLowerCase();
+    return D.leads().filter(function (l) {
+      if (!ignoreStage && ui.leadStage !== "all") {
+        if (ui.leadStage === "open" ? !D.isOpen(l) : l.stage !== ui.leadStage) return false;
+      }
+      if (ui.leadSource !== "all" && l.channel !== ui.leadSource) return false;
+      if (ui.leadOwner === "__none" ? !!l.assigned_to : (ui.leadOwner !== "all" && l.assigned_to !== ui.leadOwner)) return false;
+      if (q) {
+        var hay = [l.name, l.company, l.phone, l.email, l.location, l.product, l.campaign].join(" ").toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    }).sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+  }
+
+  function renderLeads() {
+    WS.setTitle("CRM · Leads");
+    var all = D.leads();
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      title: "Leads",
+      subtitle: all.length ? all.length + " enquiries · " + all.filter(D.isOpen).length + " open" : "Every enquiry, from first contact to order.",
+      actions: [
+        WS.btn("Import CSV", { icon: "upload", onClick: openImportModal }),
+        WS.btn("Export", { icon: "download", onClick: function () { exportLeads(filteredLeads(ui.leadView === "board")); }, disabled: !all.length }),
+        WS.btn("New lead", { icon: "plus", variant: "primary", onClick: function () { openLeadModal(); } })
+      ]
+    }));
+
+    if (!all.length) {
+      page.appendChild(WS.card(null, {}, WS.emptyState({
+        icon: "target", title: "No leads yet",
+        text: "Add enquiries as they come in by phone, WhatsApp, email or walk-in, or import a lead list.",
+        action: [WS.btn("New lead", { icon: "plus", variant: "primary", onClick: function () { openLeadModal(); } }), WS.btn("Import CSV", { icon: "upload", onClick: openImportModal })]
+      })));
+      mount(page);
+      return;
+    }
+
+    // Toolbar
+    var bar = el("div", { className: "ws-toolbar" });
+    bar.appendChild(WS.searchBox(ui.leadQ, "Search name, phone, company, product…", function (v) { ui.leadQ = v; refreshList(); }));
+    var srcSel = WS.select("f_source", sourceOptions(true), ui.leadSource, { "aria-label": "Source", className: "ws-input ws-select ws-select--compact" });
+    srcSel.addEventListener("change", function () { ui.leadSource = srcSel.value; refreshList(); });
+    var ownSel = WS.select("f_owner", D.ownerOptions(true), ui.leadOwner, { "aria-label": "Owner", className: "ws-input ws-select ws-select--compact" });
+    ownSel.addEventListener("change", function () { ui.leadOwner = ownSel.value; refreshList(); });
+    bar.appendChild(srcSel);
+    bar.appendChild(ownSel);
+    bar.appendChild(el("span", { className: "ws-toolbar__spacer" }));
+    bar.appendChild(WS.segmented([["table", "Table", "list"], ["board", "Board", "board"]], ui.leadView, function (v) { ui.leadView = v; saveView(); rerender(); }, "Layout"));
+    page.appendChild(bar);
+
+    var listHost = el("div");
+    page.appendChild(listHost);
+
+    function refreshList() {
+      listHost.innerHTML = "";
+      if (ui.leadView === "board") listHost.appendChild(leadBoard(filteredLeads(true)));
+      else listHost.appendChild(leadTable());
+    }
+
+    refreshList();
+    mount(page);
+  }
+
+  function stagePills(onPick) {
+    var all = filteredLeadsIgnoring();
+    var counts = { all: all.length, open: all.filter(D.isOpen).length };
+    D.STAGES.forEach(function (s) { counts[s.key] = all.filter(function (l) { return l.stage === s.key; }).length; });
+    var wrap = el("div", { className: "ws-pills", role: "tablist", "aria-label": "Filter by stage" });
+    [["all", "All"], ["open", "Open"]].concat(D.STAGES.map(function (s) { return [s.key, s.label]; })).forEach(function (o) {
+      var b = el("button", { type: "button", role: "tab", className: "ws-pill" + (ui.leadStage === o[0] ? " is-active" : ""), "aria-selected": ui.leadStage === o[0] ? "true" : "false" });
+      b.appendChild(el("span", { text: o[1] }));
+      b.appendChild(el("span", { className: "ws-pill__count", text: counts[o[0]] }));
+      b.addEventListener("click", function () { ui.leadStage = o[0]; ui.selected = {}; onPick(); });
+      wrap.appendChild(b);
+    });
+    return wrap;
+  }
+
+  function filteredLeadsIgnoring() {
+    var keep = ui.leadStage;
+    ui.leadStage = "all";
+    var r = filteredLeads(true);
+    ui.leadStage = keep;
+    return r;
+  }
+
+  function leadTable() {
+    var host = el("div");
+    function draw() {
+      host.innerHTML = "";
+      host.appendChild(stagePills(draw));
+      var rows = filteredLeads(false);
+      var ids = {};
+      rows.forEach(function (r) { ids[r.id] = true; });
+      Object.keys(ui.selected).forEach(function (k) { if (!ids[k]) delete ui.selected[k]; });
+      var bulk = bulkBar(draw);
+      host.appendChild(bulk);
+      var fus = D.followups();
+      function nextFu(id) {
+        var best = null;
+        fus.forEach(function (t) { if (t.lead_id === id && t.status === "pending" && (!best || t.due_date < best.due_date)) best = t; });
+        return best;
+      }
+      host.appendChild(WS.card(null, { flush: true }, WS.table([
+        { label: "Lead", render: function (l) { return personCell(l.name, l.company || l.location || "", "#/crm/leads/" + l.id); } },
+        { label: "Contact", className: "ws-hide-md", render: function (l) { return el("div", { className: "ws-stack-sm" }, [l.phone ? el("span", { text: l.phone }) : null, l.email ? el("span", { className: "ws-muted ws-small", text: l.email }) : null]); } },
+        { label: "Product", className: "ws-hide-sm", render: function (l) { return l.product ? el("span", { text: l.product + (l.quantity > 1 ? " × " + l.quantity : "") }) : ""; } },
+        { label: "Source", className: "ws-hide-md", render: function (l) { return D.sourceLabel(l.channel); } },
+        { label: "Stage", render: function (l) { return el("span", { className: "ws-stack-row" }, [stageBadge(l.stage), priorityBadge(l.priority)]); } },
+        { label: "Value", className: "ws-num ws-hide-sm", render: function (l) { return l.estimated_value ? WS.money(l.estimated_value) : ""; } },
+        { label: "Owner", className: "ws-hide-md", render: function (l) { return l.assigned_to ? l.assigned_to : el("span", { className: "ws-muted", text: "Unassigned" }); } },
+        { label: "Next step", render: function (l) {
+          if (!D.isOpen(l)) return el("span", { className: "ws-muted", text: "—" });
+          var n = nextFu(l.id);
+          return n ? dueChip(n.due_date) : el("span", { className: "ws-due ws-due--warning-soft", text: "None planned" });
+        } },
+        { label: "Received", className: "ws-nowrap ws-hide-sm", render: function (l) { return WS.timeAgo(l.created_at); } }
+      ], rows, {
+        selectable: true,
+        selected: ui.selected,
+        onSelect: function () { var nb = bulkBar(draw); host.replaceChild(nb, host.querySelector(".ws-bulk")); },
+        onRowClick: function (l) { go("#/crm/leads/" + l.id); },
+        empty: WS.emptyState({ icon: "search", title: "No leads match these filters", compact: true, action: WS.btn("Clear filters", { size: "sm", onClick: function () { ui.leadQ = ""; ui.leadStage = "all"; ui.leadSource = "all"; ui.leadOwner = "all"; rerender(); } }) })
+      })));
+    }
+    draw();
+    return host;
+  }
+
+  function bulkBar(redraw) {
+    var ids = Object.keys(ui.selected);
+    var bar = el("div", { className: "ws-bulk" + (ids.length ? " is-visible" : "") });
+    if (!ids.length) return bar;
+    bar.appendChild(el("strong", { text: ids.length + " selected" }));
+    var stageSel = WS.select("bulk_stage", [["", "Move to stage…"]].concat(stageOptions(false).filter(function (o) { return o[0] !== "lost"; })), "", { className: "ws-input ws-select ws-select--compact", "aria-label": "Move to stage" });
+    stageSel.addEventListener("change", function () {
+      if (!stageSel.value) return;
+      D.bulkUpdate(ids, { stage: stageSel.value });
+      WS.toast(ids.length + " leads moved to " + D.stageMeta(stageSel.value).label, "success");
+      ui.selected = {};
+      redraw();
+    });
+    var ownerSel = WS.select("bulk_owner", [["__pick", "Assign to…"]].concat(D.ownerOptions(false)), "__pick", { className: "ws-input ws-select ws-select--compact", "aria-label": "Assign to" });
+    ownerSel.addEventListener("change", function () {
+      if (ownerSel.value === "__pick") return;
+      D.bulkUpdate(ids, { assigned_to: ownerSel.value });
+      WS.toast(ids.length + " leads assigned to " + ownerLabel(ownerSel.value), "success");
+      ui.selected = {};
+      redraw();
+    });
+    bar.appendChild(stageSel);
+    bar.appendChild(ownerSel);
+    bar.appendChild(WS.btn("Export", { icon: "download", size: "sm", onClick: function () { exportLeads(D.leads().filter(function (l) { return ui.selected[l.id]; })); } }));
+    bar.appendChild(WS.btn("Delete", { icon: "trash", size: "sm", variant: "danger-ghost", onClick: function () {
+      WS.confirm({ title: "Delete " + ids.length + " leads?", text: "Their activity and follow-ups are deleted too. Customers stay. This can't be undone.", confirmLabel: "Delete", danger: true, onConfirm: function () {
+        D.deleteLeads(ids); ui.selected = {}; WS.toast(ids.length + " leads deleted", "info"); redraw();
+      } });
+    } }));
+    bar.appendChild(WS.btn("Clear", { size: "sm", variant: "ghost", onClick: function () { ui.selected = {}; redraw(); } }));
+    return bar;
+  }
+
+  function leadBoard(rows) {
+    var board = el("div", { className: "ws-board" });
+    board.appendChild(el("p", { className: "ws-hint ws-board__hint", text: "Drag a card to another column, or onto a stage in the bar that appears, to change its stage." }));
+    // While dragging, a bar with every stage appears so off-screen columns are reachable too.
+    var dropbar = el("div", { className: "ws-board__dropbar", "aria-hidden": "true" });
+    D.STAGES.forEach(function (s) {
+      var zone = el("div", { className: "ws-dropzone ws-dropzone--" + s.tone }, [WS.dot(s.tone), s.label]);
+      zone.addEventListener("dragover", function (e) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; zone.classList.add("is-over"); });
+      zone.addEventListener("dragleave", function () { zone.classList.remove("is-over"); });
+      zone.addEventListener("drop", function (e) {
+        e.preventDefault();
+        zone.classList.remove("is-over");
+        var lead = D.getLead(e.dataTransfer.getData("text/plain"));
+        if (lead) changeStage(lead, s.key, rerender);
+      });
+      dropbar.appendChild(zone);
+    });
+    board.appendChild(dropbar);
+    var cols = el("div", { className: "ws-board__cols" });
+    var fus = D.followups();
+    D.STAGES.forEach(function (s) {
+      var items = rows.filter(function (l) { return l.stage === s.key; });
+      var total = items.reduce(function (sum, l) { return sum + (Number(l.estimated_value) || 0); }, 0);
+      var col = el("section", { className: "ws-board__col", "data-stage": s.key, "aria-label": s.label });
+      var head = el("header", { className: "ws-board__head" });
+      head.appendChild(el("span", { className: "ws-board__title" }, [WS.dot(s.tone), s.label]));
+      head.appendChild(el("span", { className: "ws-board__count", text: items.length }));
+      col.appendChild(head);
+      col.appendChild(el("div", { className: "ws-board__sum", text: total ? WS.moneyShort(total) : " " }));
+      var list = el("div", { className: "ws-board__list" });
+      items.forEach(function (l) {
+        var cardEl = el("a", { className: "ws-board__card ws-edge--" + s.tone, href: "#/crm/leads/" + l.id, draggable: "true", "data-id": l.id });
+        cardEl.appendChild(el("div", { className: "ws-board__name", text: l.name }));
+        if (l.company || l.location) cardEl.appendChild(el("div", { className: "ws-board__sub", text: l.company || l.location }));
+        if (l.product) cardEl.appendChild(el("div", { className: "ws-board__product", text: l.product + (l.quantity > 1 ? " × " + l.quantity : "") }));
+        var foot = el("div", { className: "ws-board__foot" });
+        foot.appendChild(el("span", { className: "ws-board__value", text: l.estimated_value ? WS.moneyShort(l.estimated_value) : "" }));
+        var n = null;
+        fus.forEach(function (t) { if (t.lead_id === l.id && t.status === "pending" && (!n || t.due_date < n.due_date)) n = t; });
+        if (n && D.isOpen(l)) foot.appendChild(dueChip(n.due_date));
+        if (l.assigned_to) foot.appendChild(el("span", { title: l.assigned_to }, WS.avatar(l.assigned_to)));
+        cardEl.appendChild(foot);
+        cardEl.addEventListener("dragstart", function (e) {
+          e.dataTransfer.setData("text/plain", l.id);
+          e.dataTransfer.effectAllowed = "move";
+          cardEl.classList.add("is-dragging");
+          setTimeout(function () { board.classList.add("is-dragging"); }, 0);
+        });
+        cardEl.addEventListener("dragend", function () {
+          cardEl.classList.remove("is-dragging");
+          board.classList.remove("is-dragging");
+        });
+        list.appendChild(cardEl);
+      });
+      if (!items.length) list.appendChild(el("div", { className: "ws-board__empty", text: "No leads" }));
+      col.appendChild(list);
+      col.addEventListener("dragover", function (e) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; col.classList.add("is-over"); });
+      col.addEventListener("dragleave", function (e) { if (!col.contains(e.relatedTarget)) col.classList.remove("is-over"); });
+      col.addEventListener("drop", function (e) {
+        e.preventDefault();
+        col.classList.remove("is-over");
+        var id = e.dataTransfer.getData("text/plain");
+        var lead = D.getLead(id);
+        if (lead) changeStage(lead, s.key, rerender);
+      });
+      cols.appendChild(col);
+    });
+    board.appendChild(cols);
+    return board;
+  }
+
+  // ---------- Lead detail ----------
+  var ACTIVITY_ICONS = { note: "note", call: "phone", whatsapp: "chat", email: "mail", meeting: "users", message_in: "chat", message_out: "chat", stage: "layers", followup: "calendar", system: "info" };
+
+  function renderLeadDetail(id) {
+    var lead = D.getLead(id);
+    if (!lead) {
+      mount(el("div", { className: "ws-page" }, WS.card(null, {}, WS.emptyState({ icon: "search", title: "Lead not found", text: "It may have been deleted.", action: WS.btn("Back to leads", { href: "#/crm/leads" }) }))));
+      return;
+    }
+    WS.setTitle("CRM · " + lead.name);
+    var page = el("div", { className: "ws-page" });
+    var subBits = [lead.company, lead.location, D.sourceLabel(lead.channel) + (lead.campaign ? " · " + lead.campaign : ""), "received " + WS.fmtDate(lead.created_at)].filter(Boolean);
+    page.appendChild(WS.pageHeader({
+      back: { href: "#/crm/leads", label: "Leads" },
+      title: lead.name,
+      titleExtra: [stageBadge(lead.stage), priorityBadge(lead.priority)],
+      subtitle: subBits.join(" · "),
+      actions: contactActions(lead).concat([
+        WS.btn("", { icon: "trash", variant: "danger-ghost", title: "Delete lead", ariaLabel: "Delete lead", onClick: function () {
+          WS.confirm({ title: "Delete this lead?", text: "Its activity and follow-ups are deleted too. The customer record stays.", confirmLabel: "Delete lead", danger: true, onConfirm: function () {
+            D.deleteLeads([lead.id]); WS.toast("Lead deleted", "info"); go("#/crm/leads");
+          } });
+        } })
+      ])
+    }));
+
+    // Stage stepper
+    page.appendChild(stageStepper(lead));
+
+    var layout = el("div", { className: "ws-detail" });
+    var main = el("div", { className: "ws-detail__main" });
+    var side = el("div", { className: "ws-detail__side" });
+
+    // Activity composer + timeline
+    main.appendChild(activityCard(lead));
+
+    // Follow-ups
+    var fus = D.followupsFor(lead.id).sort(function (a, b) {
+      if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
+      return String(a.due_date).localeCompare(String(b.due_date));
+    });
+    side.appendChild(WS.card("Follow-ups", {
+      flush: true,
+      actions: [WS.btn("Add", { icon: "plus", size: "sm", onClick: function () { openFollowupModal(null, { lead_id: lead.id, title: "Follow up with " + lead.name, assigned_to: lead.assigned_to }, rerender); } })]
+    }, fus.length ? followupList(fus, rerender) : WS.emptyState({ icon: "calendar", title: D.isOpen(lead) ? "No follow-up planned" : "No follow-ups", text: D.isOpen(lead) ? "Plan the next call, visit or quotation so this lead doesn't go cold." : null, compact: true })));
+
+    side.appendChild(leadDetailsCard(lead));
+
+    if (lead.contact_id) {
+      var c = D.getContact(lead.contact_id);
+      if (c) {
+        var others = D.leadsForContact(c.id).filter(function (l) { return l.id !== lead.id; });
+        side.appendChild(WS.card("Customer", { actions: [WS.btn("Open", { size: "sm", href: "#/crm/customers/" + c.id })] },
+          el("div", null, [
+            personCell(c.name, c.company || c.customer_type || ""),
+            others.length ? el("p", { className: "ws-hint", text: others.length + " other " + (others.length === 1 ? "lead" : "leads") + " from this customer" }) : null
+          ])));
+      }
+    }
+
+    layout.appendChild(main);
+    layout.appendChild(side);
+    page.appendChild(layout);
+    mount(page);
+  }
+
+  function stageStepper(lead) {
+    var wrap = el("div", { className: "ws-stepper-wrap" });
+    var steps = el("ol", { className: "ws-stepper", "aria-label": "Lead stage" });
+    var openIdx = D.OPEN_STAGES.indexOf(lead.stage);
+    var reached = lead.stage === "won" ? D.OPEN_STAGES.length : openIdx;
+    D.OPEN_STAGES.forEach(function (key, i) {
+      var m = D.stageMeta(key);
+      var li = el("li", { className: "ws-step" + (i < reached ? " is-done" : "") + (key === lead.stage ? " is-current" : "") });
+      var b = el("button", { type: "button", className: "ws-step__btn", title: "Move to " + m.label, "aria-current": key === lead.stage ? "step" : null });
+      b.innerHTML = '<span class="ws-step__dot">' + (i < reached ? WS.icon("check", 12) : (i + 1)) + "</span><span class=\"ws-step__label\">" + WS.esc(m.label) + "</span>";
+      b.addEventListener("click", function () { changeStage(lead, key, rerender); });
+      li.appendChild(b);
+      steps.appendChild(li);
+    });
+    wrap.appendChild(steps);
+    var outcome = el("div", { className: "ws-stepper__outcome" });
+    if (lead.stage === "won") {
+      outcome.appendChild(el("span", { className: "ws-outcome ws-outcome--won", html: WS.icon("trophy", 15) + "<span>Won " + WS.esc(WS.fmtDate(lead.won_at || lead.updated_at)) + "</span>" }));
+      outcome.appendChild(WS.btn("Reopen", { size: "sm", variant: "ghost", onClick: function () { changeStage(lead, "negotiation", rerender); } }));
+    } else if (lead.stage === "lost") {
+      outcome.appendChild(el("span", { className: "ws-outcome ws-outcome--lost", html: WS.icon("x", 15) + "<span>Lost" + (lead.lost_reason ? ": " + WS.esc(lead.lost_reason) : "") + "</span>" }));
+      outcome.appendChild(WS.btn("Reopen", { size: "sm", variant: "ghost", onClick: function () { changeStage(lead, "contacted", rerender); } }));
+    } else {
+      outcome.appendChild(WS.btn("Mark won", { icon: "trophy", size: "sm", variant: "success", onClick: function () { changeStage(lead, "won", rerender); } }));
+      outcome.appendChild(WS.btn("Mark lost", { icon: "x", size: "sm", variant: "danger-ghost", onClick: function () { changeStage(lead, "lost", rerender); } }));
+    }
+    wrap.appendChild(outcome);
+    return wrap;
+  }
+
+  function activityCard(lead) {
+    var types = [["note", "Note", "note"], ["call", "Call", "phone"], ["whatsapp", "WhatsApp", "chat"], ["email", "Email", "mail"], ["meeting", "Meeting", "users"]];
+    var composer = el("form", { className: "ws-composer" });
+    var segHost = el("div");
+    var placeholders = { note: "Add a note for the team…", call: "Call summary: what did they say?", whatsapp: "What was discussed on WhatsApp?", email: "What was sent or received by email?", meeting: "Meeting or visit notes…" };
+    var ta = el("textarea", { className: "ws-input ws-textarea", rows: 3, name: "text", "aria-label": "Activity details" });
+    function drawSeg() {
+      segHost.innerHTML = "";
+      segHost.appendChild(WS.segmented(types, ui.activityType, function (v) { ui.activityType = v; drawSeg(); ta.placeholder = placeholders[v]; ta.focus(); }, "Activity type"));
+    }
+    drawSeg();
+    ta.placeholder = placeholders[ui.activityType];
+    composer.appendChild(segHost);
+    composer.appendChild(ta);
+    var foot = el("div", { className: "ws-composer__foot" });
+    foot.appendChild(el("span", { className: "ws-hint", text: "Logs it on the timeline. Nothing is sent to the customer." }));
+    foot.appendChild(WS.btn("Add to timeline", { variant: "primary", size: "sm", type: "submit", icon: "plus" }));
+    composer.appendChild(foot);
+    composer.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var text = ta.value.trim();
+      if (!text) { ta.focus(); return; }
+      D.addActivity(lead.id, ui.activityType, text);
+      if (lead.stage === "new" && ui.activityType !== "note") D.updateLead(lead.id, { stage: "contacted" });
+      WS.toast("Added to timeline", "success");
+      rerender();
+    });
+
+    var items = lead.activity.slice().sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    var tl = el("ol", { className: "ws-timeline" });
+    items.forEach(function (a) {
+      var li = el("li", { className: "ws-tl ws-tl--" + a.type });
+      li.appendChild(el("span", { className: "ws-tl__icon", html: WS.icon(ACTIVITY_ICONS[a.type] || "info", 14) }));
+      var body = el("div", { className: "ws-tl__body" });
+      var head = el("div", { className: "ws-tl__head" });
+      head.appendChild(el("strong", { text: D.ACTIVITY_LABELS[a.type] || "Update" }));
+      head.appendChild(el("span", { className: "ws-muted", text: (a.by ? a.by + " · " : "") + WS.fmtDateTime(a.at) }));
+      if (["note", "call", "whatsapp", "email", "meeting"].indexOf(a.type) !== -1) {
+        var del = el("button", { type: "button", className: "ws-icon-btn ws-tl__del", title: "Delete entry", "aria-label": "Delete entry", html: WS.icon("trash", 13) });
+        del.addEventListener("click", function () {
+          WS.confirm({ title: "Delete this entry?", text: "It is removed from the timeline.", confirmLabel: "Delete", danger: true, onConfirm: function () { D.deleteActivity(lead.id, a.id); rerender(); } });
+        });
+        head.appendChild(del);
+      }
+      body.appendChild(head);
+      if (a.text) body.appendChild(el("div", { className: "ws-tl__text" + (a.type === "system" || a.type === "stage" ? " ws-muted" : ""), text: a.text }));
+      li.appendChild(body);
+      tl.appendChild(li);
+    });
+    return WS.card("Activity", {}, [composer, items.length ? tl : el("p", { className: "ws-hint", text: "No activity yet." })]);
+  }
+
+  function leadDetailsCard(lead) {
+    var p = productInput(lead.product);
+    var form = el("form", { className: "ws-details-form", novalidate: true });
+    form.appendChild(WS.formGrid([
+      WS.field("Owner", WS.select("assigned_to", D.ownerOptions(false), lead.assigned_to)),
+      WS.field("Priority", WS.select("priority", priorityOptions(), lead.priority)),
+      WS.field("Product interest", p.wrap, { full: true }),
+      WS.field("Quantity", WS.input("quantity", lead.quantity, { type: "number", min: "1" })),
+      WS.field("Est. value (₹)", WS.input("estimated_value", lead.estimated_value, { type: "number", min: "0", step: "1000" })),
+      WS.field("Name", WS.input("name", lead.name)),
+      WS.field("Company", WS.input("company", lead.company)),
+      WS.field("Phone", WS.input("phone", lead.phone, { type: "tel" })),
+      WS.field("Email", WS.input("email", lead.email, { type: "email" })),
+      WS.field("Location", WS.input("location", lead.location)),
+      WS.field("Customer type", WS.select("customer_type", [["", "—"]].concat(D.CUSTOMER_TYPES.map(function (t) { return [t, t]; })), lead.customer_type || "")),
+      WS.field("Source", WS.select("channel", sourceOptions(false), lead.channel)),
+      WS.field("Campaign", WS.input("campaign", lead.campaign))
+    ]));
+    if (lead.message) {
+      form.appendChild(el("div", { className: "ws-quote" }, [el("div", { className: "ws-label", text: "Original enquiry" }), el("p", { text: lead.message })]));
+    }
+    var err = el("div", { className: "ws-form-error", role: "alert" });
+    form.appendChild(err);
+    var saveBtn = WS.btn("Save changes", { variant: "primary", size: "sm", type: "submit" });
+    saveBtn.disabled = true;
+    form.appendChild(el("div", { className: "ws-form-actions" }, saveBtn));
+    form.addEventListener("input", function () { saveBtn.disabled = false; });
+    form.addEventListener("change", function () { saveBtn.disabled = false; });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var v = WS.formValues(form);
+      if (!v.name) { err.textContent = "Name can't be empty."; err.classList.add("is-visible"); return; }
+      D.updateLead(lead.id, v);
+      WS.toast("Lead updated", "success");
+      rerender();
+    });
+    return WS.card("Details", {}, form);
+  }
+
+  // ======================================================================
+  // CUSTOMERS
+  // ======================================================================
+  function renderCustomers() {
+    WS.setTitle("CRM · Customers");
+    var list = D.contacts();
+    var ls = D.leads();
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      title: "Customers",
+      subtitle: list.length ? list.length + " customers and organisations" : "People and organisations you sell to.",
+      actions: [
+        WS.btn("Export", { icon: "download", disabled: !list.length, onClick: function () {
+          WS.downloadCsv("seago-customers-" + WS.today() + ".csv", list, [
+            ["Name", function (c) { return c.name; }], ["Company", function (c) { return c.company; }],
+            ["Phone", function (c) { return c.phone; }], ["Email", function (c) { return c.email; }],
+            ["Location", function (c) { return c.location; }], ["Customer type", function (c) { return c.customer_type; }],
+            ["GSTIN", function (c) { return c.gstin; }], ["Address", function (c) { return c.address; }],
+            ["Added", function (c) { return WS.localDate(new Date(c.created_at)); }]
+          ]);
+        } }),
+        WS.btn("Add customer", { icon: "plus", variant: "primary", onClick: function () { openCustomerModal(null); } })
+      ]
+    }));
+    if (!list.length) {
+      page.appendChild(WS.card(null, {}, WS.emptyState({ icon: "users", title: "No customers yet", text: "Customers are created automatically when you add a lead with a phone or email, or you can add one directly.", action: WS.btn("Add customer", { icon: "plus", variant: "primary", onClick: function () { openCustomerModal(null); } }) })));
+      mount(page);
+      return;
+    }
+    var bar = el("div", { className: "ws-toolbar" });
+    var host = el("div");
+    bar.appendChild(WS.searchBox(ui.custQ, "Search name, company, phone, location…", function (v) { ui.custQ = v; draw(); }));
+    var typeSel = WS.select("f_ctype", [["all", "All customer types"]].concat(D.CUSTOMER_TYPES.map(function (t) { return [t, t]; })), ui.custType, { className: "ws-input ws-select ws-select--compact", "aria-label": "Customer type" });
+    typeSel.addEventListener("change", function () { ui.custType = typeSel.value; draw(); });
+    bar.appendChild(typeSel);
+    page.appendChild(bar);
+    page.appendChild(host);
+
+    var leadStats = {};
+    ls.forEach(function (l) {
+      if (!l.contact_id) return;
+      var s = leadStats[l.contact_id] || (leadStats[l.contact_id] = { total: 0, open: 0, won: 0, last: "" });
+      s.total++;
+      if (D.isOpen(l)) s.open++;
+      if (l.stage === "won") s.won++;
+      if (String(l.updated_at) > s.last) s.last = l.updated_at;
+    });
+
+    function draw() {
+      host.innerHTML = "";
+      var q = ui.custQ.toLowerCase();
+      var rows = list.filter(function (c) {
+        if (ui.custType !== "all" && c.customer_type !== ui.custType) return false;
+        if (!q) return true;
+        return [c.name, c.company, c.phone, c.email, c.location].join(" ").toLowerCase().indexOf(q) !== -1;
+      });
+      host.appendChild(WS.card(null, { flush: true }, WS.table([
+        { label: "Customer", render: function (c) { return personCell(c.name, c.company || "", "#/crm/customers/" + c.id); } },
+        { label: "Phone", className: "ws-nowrap", render: function (c) { return c.phone; } },
+        { label: "Email", className: "ws-hide-md", render: function (c) { return c.email; } },
+        { label: "Location", className: "ws-hide-sm", render: function (c) { return c.location; } },
+        { label: "Type", className: "ws-hide-md", render: function (c) { return c.customer_type; } },
+        { label: "Leads", render: function (c) {
+          var s = leadStats[c.id];
+          if (!s) return el("span", { className: "ws-muted", text: "0" });
+          return el("span", { className: "ws-stack-row" }, [el("span", { text: String(s.total) }), s.open ? WS.badge(s.open + " open", "blue") : null, s.won ? WS.badge(s.won + " won", "green") : null]);
+        } },
+        { label: "Last activity", className: "ws-nowrap ws-hide-sm", render: function (c) { var s = leadStats[c.id]; return WS.timeAgo((s && s.last > c.updated_at ? s.last : c.updated_at) || c.created_at); } }
+      ], rows, {
+        onRowClick: function (c) { go("#/crm/customers/" + c.id); },
+        empty: WS.emptyState({ icon: "search", title: "No customers match", compact: true })
+      })));
+    }
+    draw();
+    mount(page);
+  }
+
+  function renderCustomerDetail(id) {
+    var c = D.getContact(id);
+    if (!c) {
+      mount(el("div", { className: "ws-page" }, WS.card(null, {}, WS.emptyState({ icon: "search", title: "Customer not found", action: WS.btn("Back to customers", { href: "#/crm/customers" }) }))));
+      return;
+    }
+    WS.setTitle("CRM · " + c.name);
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      back: { href: "#/crm/customers", label: "Customers" },
+      title: c.name,
+      titleExtra: c.customer_type ? WS.badge(c.customer_type, "muted") : null,
+      subtitle: [c.company, c.location, "customer since " + WS.fmtDate(c.created_at)].filter(Boolean).join(" · "),
+      actions: contactActions(c).concat([
+        WS.btn("Edit", { icon: "edit", onClick: function () { openCustomerModal(c, rerender); } }),
+        WS.btn("", { icon: "trash", variant: "danger-ghost", title: "Delete customer", ariaLabel: "Delete customer", onClick: function () {
+          WS.confirm({ title: "Delete this customer?", text: "Their leads are kept but no longer linked to a customer record.", confirmLabel: "Delete customer", danger: true, onConfirm: function () {
+            D.deleteContact(c.id); WS.toast("Customer deleted", "info"); go("#/crm/customers");
+          } });
+        } })
+      ])
+    }));
+
+    var layout = el("div", { className: "ws-detail" });
+    var main = el("div", { className: "ws-detail__main" });
+    var side = el("div", { className: "ws-detail__side" });
+
+    var leads = D.leadsForContact(c.id);
+    main.appendChild(WS.card("Leads & orders", {
+      flush: true,
+      actions: [WS.btn("New lead", { icon: "plus", size: "sm", onClick: function () {
+        openLeadModal({ contact_id: c.id, name: c.name, company: c.company, phone: c.phone, email: c.email, location: c.location, customer_type: c.customer_type });
+      } })]
+    }, WS.table([
+      { label: "Product", render: function (l) { return el("a", { href: "#/crm/leads/" + l.id, text: l.product || "Enquiry" }); } },
+      { label: "Stage", render: function (l) { return stageBadge(l.stage); } },
+      { label: "Value", className: "ws-num", render: function (l) { return l.estimated_value ? WS.money(l.estimated_value) : ""; } },
+      { label: "Source", className: "ws-hide-sm", render: function (l) { return D.sourceLabel(l.channel); } },
+      { label: "Received", className: "ws-nowrap", render: function (l) { return WS.fmtDate(l.created_at); } }
+    ], leads, { onRowClick: function (l) { go("#/crm/leads/" + l.id); }, empty: WS.emptyState({ icon: "target", title: "No leads for this customer yet", compact: true }) })));
+
+    var conv = D.conversationFor(c.id);
+    var msgs = conv ? conv.messages.slice(-4) : [];
+    main.appendChild(WS.card("Recent messages", {
+      actions: [WS.btn(conv ? "Open conversation" : "Log a message", { size: "sm", href: "#/crm/inbox/" + c.id })]
+    }, msgs.length ? messageThread(msgs) : el("p", { className: "ws-hint", text: "No messages logged with this customer yet." })));
+
+    var profile = el("dl", { className: "ws-dl" });
+    [["Phone", c.phone], ["Email", c.email], ["Company", c.company], ["Location", c.location], ["Customer type", c.customer_type], ["GSTIN", c.gstin], ["Billing address", c.address], ["Notes", c.notes]].forEach(function (r) {
+      profile.appendChild(el("dt", { text: r[0] }));
+      profile.appendChild(el("dd", { text: r[1] || "—" }));
+    });
+    side.appendChild(WS.card("Profile", {}, profile));
+
+    var fus = D.followupsFor(null, c.id).concat(leads.reduce(function (acc, l) { return acc.concat(D.followupsFor(l.id)); }, []));
+    var seen = {};
+    fus = fus.filter(function (t) { if (seen[t.id]) return false; seen[t.id] = true; return t.status === "pending"; });
+    side.appendChild(WS.card("Open follow-ups", {
+      flush: true,
+      actions: [WS.btn("Add", { icon: "plus", size: "sm", onClick: function () {
+        var openLead = leads.filter(D.isOpen)[0];
+        openFollowupModal(null, { lead_id: openLead ? openLead.id : "", contact_id: c.id, related_name: c.name, title: "Follow up with " + c.name }, rerender);
+      } })]
+    }, fus.length ? followupList(fus, rerender) : WS.emptyState({ icon: "calendar", title: "Nothing planned", compact: true })));
+
+    layout.appendChild(main);
+    layout.appendChild(side);
+    page.appendChild(layout);
+    mount(page);
+  }
+
+  // ======================================================================
+  // FOLLOW-UPS
+  // ======================================================================
+  function renderFollowups() {
+    WS.setTitle("CRM · Follow-ups");
+    var all = D.followups();
+    var today = WS.today();
+    var weekEnd = WS.addDays(today, 7);
+    var byOwner = function (t) {
+      if (ui.fuOwner === "all") return true;
+      if (ui.fuOwner === "__none") return !t.assigned_to;
+      return t.assigned_to === ui.fuOwner;
+    };
+    var pool = all.filter(byOwner);
+    var groups = {
+      due: pool.filter(function (t) { return t.status === "pending" && t.due_date <= today; }),
+      week: pool.filter(function (t) { return t.status === "pending" && t.due_date > today && t.due_date <= weekEnd; }),
+      later: pool.filter(function (t) { return t.status === "pending" && t.due_date > weekEnd; }),
+      done: pool.filter(function (t) { return t.status === "completed"; })
+    };
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      title: "Follow-ups",
+      subtitle: "Calls, visits, demos and quotations to send, in date order.",
+      actions: [WS.btn("New follow-up", { icon: "plus", variant: "primary", onClick: function () { openFollowupModal(null, null, rerender); } })]
+    }));
+    var bar = el("div", { className: "ws-toolbar" });
+    var overdueCount = groups.due.filter(function (t) { return t.due_date < today; }).length;
+    bar.appendChild(WS.segmented([
+      ["due", "Due now (" + groups.due.length + ")"],
+      ["week", "Next 7 days (" + groups.week.length + ")"],
+      ["later", "Later (" + groups.later.length + ")"],
+      ["done", "Done (" + groups.done.length + ")"]
+    ], ui.fuTab, function (v) { ui.fuTab = v; rerender(); }, "Show"));
+    bar.appendChild(el("span", { className: "ws-toolbar__spacer" }));
+    var ownSel = WS.select("f_fuowner", D.ownerOptions(true), ui.fuOwner, { className: "ws-input ws-select ws-select--compact", "aria-label": "Owner" });
+    ownSel.addEventListener("change", function () { ui.fuOwner = ownSel.value; rerender(); });
+    bar.appendChild(ownSel);
+    page.appendChild(bar);
+
+    var list = groups[ui.fuTab] || [];
+    if (ui.fuTab === "done") list.sort(function (a, b) { return String(b.completed_at).localeCompare(String(a.completed_at)); });
+    else list.sort(function (a, b) { return (String(a.due_date) + (a.due_time || "99")).localeCompare(String(b.due_date) + (b.due_time || "99")); });
+
+    if (ui.fuTab === "due" && overdueCount) {
+      page.appendChild(WS.notice(overdueCount + (overdueCount === 1 ? " follow-up is" : " follow-ups are") + " overdue. Complete them or move the date.", "warning", "alert"));
+    }
+
+    if (!list.length) {
+      var emptyText = { due: "Nothing is due. Nice work.", week: "Nothing planned for the coming week.", later: "Nothing planned further ahead.", done: "Completed follow-ups appear here." };
+      page.appendChild(WS.card(null, {}, WS.emptyState({ icon: ui.fuTab === "done" ? "check" : "calendar", title: all.length ? emptyText[ui.fuTab] : "No follow-ups yet", text: all.length ? null : "Schedule calls, visits and quotations against leads so nothing slips.", action: all.length ? null : WS.btn("New follow-up", { icon: "plus", variant: "primary", onClick: function () { openFollowupModal(null, null, rerender); } }) })));
+      mount(page);
+      return;
+    }
+
+    // Group by date
+    var sections = [];
+    var cur = null;
+    list.forEach(function (t) {
+      var key = ui.fuTab === "done" ? WS.localDate(new Date(t.completed_at || t.created_at)) : (t.due_date < today ? "overdue" : t.due_date);
+      if (!cur || cur.key !== key) { cur = { key: key, items: [] }; sections.push(cur); }
+      cur.items.push(t);
+    });
+    sections.forEach(function (s) {
+      var label;
+      if (s.key === "overdue") label = "Overdue";
+      else if (s.key === today) label = ui.fuTab === "done" ? "Today" : "Today";
+      else if (s.key === WS.addDays(today, 1)) label = "Tomorrow";
+      else if (s.key === WS.addDays(today, -1)) label = "Yesterday";
+      else label = WS.fmtDate(s.key);
+      page.appendChild(WS.card(label + " · " + s.items.length, { flush: true, className: s.key === "overdue" ? "ws-card--alert" : "" }, followupList(s.items, rerender)));
+    });
+    mount(page);
+  }
+
+  // ======================================================================
+  // CONVERSATIONS (message log)
+  // ======================================================================
+  var MSG_CHANNELS = [["whatsapp", "WhatsApp"], ["phone", "Phone call"], ["email", "Email"], ["sms", "SMS"], ["instagram", "Instagram DM"], ["facebook", "Facebook Messenger"], ["in_person", "In person"]];
+
+  function channelLabel(k) {
+    for (var i = 0; i < MSG_CHANNELS.length; i++) if (MSG_CHANNELS[i][0] === k) return MSG_CHANNELS[i][1];
+    return D.sourceLabel(k);
+  }
+
+  function messageThread(msgs) {
+    var t = el("div", { className: "ws-thread" });
+    msgs.forEach(function (m) {
+      var b = el("div", { className: "ws-msg ws-msg--" + m.direction });
+      b.appendChild(el("div", { className: "ws-msg__text", text: m.text }));
+      b.appendChild(el("div", { className: "ws-msg__meta", text: channelLabel(m.channel) + " · " + (m.by ? m.by + " · " : "") + WS.fmtDateTime(m.at) }));
+      t.appendChild(b);
+    });
+    return t;
+  }
+
+  function renderInbox(contactId) {
+    WS.setTitle("CRM · Conversations");
+    var convs = D.conversations().sort(function (a, b) { return String(b.updated_at).localeCompare(String(a.updated_at)); });
+    // Old conversations used their own id in the URL; accept either.
+    if (contactId && !D.getContact(contactId)) {
+      var byConv = WS.byId(convs, contactId);
+      contactId = byConv ? byConv.contact_id : "";
+    }
+    if (!contactId && convs.length && window.innerWidth > 900) contactId = convs[0].contact_id;
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      title: "Conversations",
+      subtitle: "A record of what was said with each customer, on any channel.",
+      actions: [WS.btn("Log a conversation", { icon: "plus", variant: "primary", onClick: pickCustomer })]
+    }));
+    page.appendChild(WS.notice("WhatsApp, Instagram and Facebook messaging aren't connected yet, so messages are not sent or received here. Use this page to log what was said; the WhatsApp button opens a real chat on your phone or WhatsApp Web.", "info", "info"));
+
+    var shell = el("div", { className: "ws-inbox" + (contactId ? " has-thread" : "") });
+    var listPane = el("aside", { className: "ws-inbox__list", "aria-label": "Conversations" });
+    if (!convs.length) listPane.appendChild(WS.emptyState({ icon: "chat", title: "No conversations yet", text: "Log a call or message to start a customer's history.", compact: true }));
+    convs.forEach(function (cv) {
+      var last = cv.messages[cv.messages.length - 1];
+      var item = el("a", { className: "ws-inbox__item" + (cv.contact_id === contactId ? " is-active" : ""), href: "#/crm/inbox/" + cv.contact_id });
+      item.appendChild(WS.avatar(cv.name));
+      var t = el("div", { className: "ws-inbox__item-text" });
+      t.appendChild(el("div", { className: "ws-inbox__item-head" }, [el("strong", { text: cv.name }), el("span", { className: "ws-muted ws-small", text: WS.timeAgo(cv.updated_at) })]));
+      t.appendChild(el("div", { className: "ws-inbox__preview", text: last ? (last.direction === "out" ? "You: " : "") + last.text : "" }));
+      item.appendChild(t);
+      if (cv.unread) item.appendChild(el("span", { className: "ws-unread", text: cv.unread }));
+      listPane.appendChild(item);
+    });
+    shell.appendChild(listPane);
+
+    var threadPane = el("section", { className: "ws-inbox__thread" });
+    var contact = contactId ? D.getContact(contactId) : null;
+    if (!contact) {
+      threadPane.appendChild(WS.emptyState({ icon: "chat", title: "Choose a conversation", text: "Or log a new one with a customer.", compact: true }));
+    } else {
+      var conv = D.conversationFor(contact.id);
+      if (conv && conv.unread) D.markConversationRead(conv.id);
+      var head = el("header", { className: "ws-inbox__head" });
+      head.appendChild(el("a", { className: "ws-icon-btn ws-inbox__back", href: "#/crm/inbox", "aria-label": "Back to list", html: WS.icon("back", 16) }));
+      head.appendChild(personCell(contact.name, [contact.phone, contact.company].filter(Boolean).join(" · "), "#/crm/customers/" + contact.id));
+      head.appendChild(el("div", { className: "ws-inbox__head-actions" }, contactActions(contact, true)));
+      threadPane.appendChild(head);
+      var body = el("div", { className: "ws-inbox__body" });
+      body.appendChild(conv && conv.messages.length ? messageThread(conv.messages) : el("p", { className: "ws-hint ws-center", text: "No messages logged yet." }));
+      threadPane.appendChild(body);
+
+      var form = el("form", { className: "ws-inbox__composer" });
+      var dir = "out";
+      var dirHost = el("div");
+      function drawDir() {
+        dirHost.innerHTML = "";
+        dirHost.appendChild(WS.segmented([["out", "We said"], ["in", "Customer said"]], dir, function (v) { dir = v; drawDir(); }, "Who said it"));
+      }
+      drawDir();
+      var chSel = WS.select("channel", MSG_CHANNELS, conv ? conv.channel : "whatsapp", { className: "ws-input ws-select ws-select--compact", "aria-label": "Channel" });
+      var ta = el("textarea", { className: "ws-input ws-textarea", rows: 2, placeholder: "Type the message or a summary of the call…", "aria-label": "Message" });
+      var row1 = el("div", { className: "ws-inbox__composer-row" }, [dirHost, chSel]);
+      form.appendChild(row1);
+      form.appendChild(ta);
+      var actions = el("div", { className: "ws-inbox__composer-row ws-inbox__composer-actions" });
+      var waBtn = WS.btn("Send via WhatsApp", { icon: "chat", size: "sm", disabled: !contact.phone, title: contact.phone ? "Opens WhatsApp with this text, then logs it here" : "Add a phone number to use WhatsApp" });
+      waBtn.addEventListener("click", function () {
+        var text = ta.value.trim();
+        if (!text) { ta.focus(); return; }
+        var link = WS.whatsappLink(contact.phone, text);
+        if (link) window.open(link, "_blank", "noopener");
+        D.logMessage(contact.id, { direction: "out", channel: "whatsapp", text: text });
+        WS.toast("Opened WhatsApp and logged the message", "success");
+        rerender();
+      });
+      actions.appendChild(waBtn);
+      actions.appendChild(WS.btn("Log message", { variant: "primary", size: "sm", type: "submit" }));
+      form.appendChild(actions);
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = ta.value.trim();
+        if (!text) { ta.focus(); return; }
+        D.logMessage(contact.id, { direction: dir, channel: chSel.value, text: text });
+        WS.toast("Message logged", "success");
+        rerender();
+      });
+      threadPane.appendChild(form);
+      setTimeout(function () { body.scrollTop = body.scrollHeight; }, 0);
+    }
+    shell.appendChild(threadPane);
+    page.appendChild(shell);
+    mount(page);
+
+    function pickCustomer() {
+      var cs = D.contacts().sort(function (a, b) { return a.name.localeCompare(b.name); });
+      if (!cs.length) {
+        WS.toast("Add a customer or lead first", "info");
+        return;
+      }
+      WS.modal({
+        title: "Log a conversation",
+        size: "sm",
+        body: WS.field("Customer", WS.select("contact_id", cs.map(function (c) { return [c.id, c.name + (c.company ? " · " + c.company : "")]; }), cs[0].id), { full: true }),
+        submitLabel: "Continue",
+        onSubmit: function (v) { go("#/crm/inbox/" + v.contact_id); }
+      });
+    }
+  }
+
+  // ======================================================================
+  // LEAD SOURCES
+  // ======================================================================
+  function renderSources() {
+    WS.setTitle("CRM · Lead sources");
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      title: "Lead sources",
+      subtitle: "How enquiries reach the CRM, what works today, and what is being connected."
+    }));
+    var counts = D.metrics().bySource;
+    var grid = el("div", { className: "ws-grid ws-grid--3" });
+    D.SOURCE_CHANNELS.forEach(function (s) {
+      var c = el("section", { className: "ws-card ws-source" });
+      var head = el("div", { className: "ws-source__head" });
+      head.appendChild(el("h3", { className: "ws-card__title", text: s.name }));
+      head.appendChild(WS.badge(s.status === "available" ? "Available" : "Planned · " + s.phase, s.status === "available" ? "green" : "muted"));
+      c.appendChild(head);
+      c.appendChild(el("p", { className: "ws-source__text", text: s.text }));
+      c.appendChild(el("p", { className: "ws-source__now", html: WS.icon("info", 14) + "<span>" + WS.esc(s.now) + "</span>" }));
+      if (counts[s.key]) c.appendChild(el("div", { className: "ws-source__count", text: counts[s.key] + " leads so far" }));
+      if (s.key === "csv") c.appendChild(WS.btn("Import CSV", { icon: "upload", size: "sm", onClick: openImportModal }));
+      if (s.key === "manual") c.appendChild(WS.btn("New lead", { icon: "plus", size: "sm", onClick: function () { openLeadModal(); } }));
+      grid.appendChild(c);
+    });
+    page.appendChild(grid);
+    page.appendChild(WS.notice("API keys and access tokens are never stored in this browser. When a channel is connected, its credentials live on the Seagö server only.", "info", "lock"));
+    mount(page);
+  }
+
+  // ======================================================================
+  // TEAM
+  // ======================================================================
+  function renderTeam() {
+    WS.setTitle("Settings · Sales team");
+    var members = D.team();
+    var ls = D.leads();
+    var fus = D.followups();
+    var page = el("div", { className: "ws-page" });
+    page.appendChild(WS.pageHeader({
+      title: "Sales team",
+      subtitle: "People you can assign leads and follow-ups to.",
+      actions: [WS.btn("Add member", { icon: "plus", variant: "primary", onClick: function () { memberModal(null); } })]
+    }));
+    page.appendChild(WS.notice("Team members don't have their own login yet. Staff logins come with the server phase; for now this list is used for assigning work.", "info", "info"));
+    page.appendChild(WS.card(null, { flush: true }, WS.table([
+      { label: "Name", render: function (m) { return personCell(m.name, m.role); } },
+      { label: "Phone", render: function (m) { return m.phone; } },
+      { label: "Email", className: "ws-hide-sm", render: function (m) { return m.email; } },
+      { label: "Open leads", className: "ws-num", render: function (m) { return String(ls.filter(function (l) { return D.isOpen(l) && l.assigned_to === m.name; }).length); } },
+      { label: "Due follow-ups", className: "ws-num", render: function (m) { return String(fus.filter(function (t) { return t.status === "pending" && t.assigned_to === m.name && t.due_date <= WS.today(); }).length); } },
+      { label: "", className: "ws-actions-col", render: function (m) {
+        return el("span", { className: "ws-stack-row" }, [
+          WS.btn("", { icon: "edit", size: "sm", variant: "ghost", ariaLabel: "Edit " + m.name, onClick: function () { memberModal(m); } }),
+          WS.btn("", { icon: "trash", size: "sm", variant: "danger-ghost", ariaLabel: "Remove " + m.name, onClick: function () {
+            WS.confirm({ title: "Remove " + m.name + "?", text: "Leads assigned to them keep their name until you reassign them.", confirmLabel: "Remove", danger: true, onConfirm: function () { D.deleteMember(m.id); rerender(); } });
+          } })
+        ]);
+      } }
+    ], members, { empty: WS.emptyState({ icon: "users", title: "No team members yet", text: "Add the people who handle enquiries so leads can be assigned to them.", compact: true }) })));
+    mount(page);
+
+    function memberModal(m) {
+      var oldName = m ? m.name : null;
+      WS.modal({
+        title: m ? "Edit team member" : "Add team member",
+        size: "md",
+        body: WS.formGrid([
+          WS.field("Name", WS.input("name", m ? m.name : ""), { required: true }),
+          WS.field("Role", WS.input("role", m ? m.role : "", { placeholder: "e.g. Sales, Service" })),
+          WS.field("Phone", WS.input("phone", m ? m.phone : "", { type: "tel" })),
+          WS.field("Email", WS.input("email", m ? m.email : "", { type: "email" }))
+        ]),
+        onSubmit: function (v) {
+          if (!v.name) return "Enter a name.";
+          var clash = D.team().filter(function (x) { return x.name.toLowerCase() === v.name.toLowerCase() && (!m || x.id !== m.id); })[0];
+          if (clash) return "Someone with this name is already on the team.";
+          v.id = m ? m.id : null;
+          D.saveMember(v);
+          if (oldName && oldName !== v.name) {
+            var affected = D.leads().filter(function (l) { return l.assigned_to === oldName; }).map(function (l) { return l.id; });
+            D.bulkUpdate(affected, { assigned_to: v.name });
+            D.followups().filter(function (t) { return t.assigned_to === oldName; }).forEach(function (t) { D.updateFollowup(t.id, { assigned_to: v.name }); });
+          }
+          WS.toast(m ? "Saved" : v.name + " added", "success");
+          rerender();
+        }
+      });
+    }
+  }
+
+  // ======================================================================
+  // ROUTER
+  // ======================================================================
+  function renderCrmScreen(action, id) {
+    current = { action: action || "overview", id: id || "" };
+    var a = current.action;
+    if (a !== "leads") ui.selected = {};
+    var scroller = document.scrollingElement || document.documentElement;
+    if (a === "leads" && id) renderLeadDetail(id);
+    else if (a === "leads") renderLeads();
+    else if ((a === "customers" || a === "contacts") && id) renderCustomerDetail(id);
+    else if (a === "customers" || a === "contacts") renderCustomers();
+    else if (a === "followups" || a === "tasks") renderFollowups();
+    else if (a === "inbox") renderInbox(id);
+    else if (a === "integrations" || a === "sources") renderSources();
+    else if (a === "team") renderTeam();
+    else renderOverview();
+    if (!arguments[2]) scroller.scrollTop = 0;
+    WS.notifyChanged("crm_view");
+  }
+
+  global.SeagoCRM = {
+    renderCrmScreen: renderCrmScreen,
+    openNewInquiryModal: function () { openLeadModal(); },
+    openNewTaskModal: function () { openFollowupModal(null, null, rerender); },
+    exportLeadsCsv: function () { exportLeads(D.leads()); }
+  };
 })(window);

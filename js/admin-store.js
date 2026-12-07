@@ -343,8 +343,15 @@
     "assets",
     "crm_leads",
     "crm_tasks",
+    "crm_contacts",
+    "crm_conversations",
+    "crm_team",
     "crm_integrations",
     "crm_events",
+    "inv_items",
+    "inv_locations",
+    "inv_movements",
+    "inv_serials",
     "product_sections"
   ];
 
