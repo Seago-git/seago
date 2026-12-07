@@ -3,8 +3,11 @@
   "use strict";
 
   // ================= 1. CONSTANTS & APPLICATION STATE =================
+  // Interim single-admin gate until the seago-api server login (Phase 1) replaces it.
+  // Only a salted SHA-256 hash of the password is stored here, never the password itself.
   var ADMIN_EMAIL = "admin@seago.in";
-  var ADMIN_PASS = "seago-admin";
+  var ADMIN_PASS_HASH = "71269afaba822f839e9e6404f74207210e59a09ddeb4f2c1c8892c2050187cf1";
+  var ADMIN_HASH_SALT = "seago-admin-v1:";
   var SESSION_KEY = "seago_admin_session";
 
   var currentRoute = "";
@@ -380,32 +383,45 @@
     });
   }
 
+  function sha256Hex(text) {
+    if (!window.crypto || !window.crypto.subtle || !window.TextEncoder) {
+      return Promise.reject(new Error("Secure sign-in needs HTTPS and a modern browser."));
+    }
+    return window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)).then(function(buf){
+      var bytes = new Uint8Array(buf);
+      var hex = "";
+      for (var i = 0; i < bytes.length; i++) {
+        hex += ("0" + bytes[i].toString(16)).slice(-2);
+      }
+      return hex;
+    });
+  }
+
+  function showLoginError(msg) {
+    if (loginError) {
+      loginError.textContent = msg;
+      loginError.classList.add("show");
+    }
+  }
+
   function performLogin(emailVal, passVal) {
     var email = (emailVal || "").trim().toLowerCase();
-    var pass = (passVal || "").trim();
+    var pass = passVal || "";
 
-    var validEmails = [
-      "admin@seago.in",
-      "admin",
-      "admin@seago.com",
-      "harsha@seago.in",
-      "demo@seago.in"
-    ];
+    if (email !== ADMIN_EMAIL || !pass) {
+      showLoginError("Invalid email or password.");
+      return;
+    }
 
-    var validPasswords = [
-      "seago-admin",
-      "admin",
-      "seago",
-      "seago123",
-      "admin123"
-    ];
-
-    var isEmailOk = validEmails.indexOf(email) !== -1 || email.endsWith("@seago.in");
-    var isPassOk = validPasswords.indexOf(pass) !== -1;
-
-    if (isEmailOk && isPassOk) {
+    sha256Hex(ADMIN_HASH_SALT + email + ":" + pass).then(function(hash){
+      if (hash !== ADMIN_PASS_HASH) {
+        showLoginError("Invalid email or password.");
+        return;
+      }
       setSessionAuth(true);
       if (loginError) loginError.classList.remove("show");
+      var passEl = document.getElementById("loginPassword");
+      if (passEl) passEl.value = "";
       checkAuth();
       if (!window.location.hash || window.location.hash === "#/") {
         window.location.hash = "#/dashboard";
@@ -413,14 +429,9 @@
         handleRouting();
       }
       showToast("Signed in to console", "success");
-      return true;
-    } else {
-      if (loginError) {
-        loginError.textContent = "Invalid credentials. Use admin@seago.in / seago-admin";
-        loginError.classList.add("show");
-      }
-      return false;
-    }
+    }, function(err){
+      showLoginError(err && err.message ? err.message : "Sign-in failed.");
+    });
   }
 
   if (loginForm) {
@@ -431,28 +442,6 @@
       var email = emailEl ? emailEl.value : "";
       var pass = passEl ? passEl.value : "";
       performLogin(email, pass);
-    });
-  }
-
-  var quickBtn = document.getElementById("demoQuickLoginBtn");
-  if (quickBtn) {
-    quickBtn.addEventListener("click", function(){
-      var emailEl = document.getElementById("loginEmail");
-      var passEl = document.getElementById("loginPassword");
-      if (emailEl) emailEl.value = "admin@seago.in";
-      if (passEl) passEl.value = "seago-admin";
-      performLogin("admin@seago.in", "seago-admin");
-    });
-  }
-
-  var hintEl = document.getElementById("loginHint");
-  if (hintEl) {
-    hintEl.addEventListener("click", function(){
-      var emailEl = document.getElementById("loginEmail");
-      var passEl = document.getElementById("loginPassword");
-      if (emailEl) emailEl.value = "admin@seago.in";
-      if (passEl) passEl.value = "seago-admin";
-      showToast("Demo credentials loaded", "info");
     });
   }
 
