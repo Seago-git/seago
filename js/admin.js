@@ -640,17 +640,114 @@
   }
 
   // ================= 5. ROUTING & CONTROLLER DISPATCH =================
-  function updateNavLinks(route) {
-    var links = document.querySelectorAll(".sidebar-nav .nav-link");
-    for (var i = 0; i < links.length; i++) {
-      var r = links[i].getAttribute("data-route");
-      if (r && (route === r || (r !== "/dashboard" && route.indexOf(r) === 0))) {
-        links[i].classList.add("active");
-      } else {
-        links[i].classList.remove("active");
-      }
+  // Sidebar: collapsible groups. Open/closed state is remembered per browser;
+  // the group holding the current page always opens.
+  var NAV_GROUPS_KEY = "seago_admin_nav_groups";
+
+  function readNavGroupState() {
+    try {
+      return JSON.parse(localStorage.getItem(NAV_GROUPS_KEY) || "{}") || {};
+    } catch (e) {
+      return {};
     }
   }
+
+  function setNavGroupOpen(group, open, remember) {
+    group.classList.toggle("is-open", !!open);
+    var toggle = group.querySelector(".nav-group-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (remember) {
+      var state = readNavGroupState();
+      state[group.getAttribute("data-group")] = !!open;
+      try { localStorage.setItem(NAV_GROUPS_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+  }
+
+  function initNavGroups() {
+    var state = readNavGroupState();
+    var groups = document.querySelectorAll(".sidebar-nav .nav-group");
+    for (var i = 0; i < groups.length; i++) {
+      (function(group){
+        var key = group.getAttribute("data-group");
+        setNavGroupOpen(group, state[key] === undefined ? key === "crm" : state[key], false);
+        var toggle = group.querySelector(".nav-group-toggle");
+        if (toggle) {
+          toggle.addEventListener("click", function(){
+            setNavGroupOpen(group, !group.classList.contains("is-open"), true);
+          });
+        }
+      })(groups[i]);
+    }
+  }
+
+  function navRouteMatches(route, r, exact) {
+    if (!r) return false;
+    if (route === r) return true;
+    return !exact && route.indexOf(r + "/") === 0;
+  }
+
+  function updateNavLinks(route) {
+    var links = document.querySelectorAll(".sidebar-nav .nav-link");
+    var best = null;
+    var bestLen = -1;
+    for (var i = 0; i < links.length; i++) {
+      var link = links[i];
+      link.classList.remove("active");
+      link.removeAttribute("aria-current");
+      var exact = link.getAttribute("data-exact") === "1";
+      var candidates = [link.getAttribute("data-route"), link.getAttribute("data-alias")];
+      for (var c = 0; c < candidates.length; c++) {
+        var r = candidates[c];
+        if (navRouteMatches(route, r, exact) && r.length > bestLen) {
+          best = link;
+          bestLen = r.length;
+        }
+      }
+    }
+    var groups = document.querySelectorAll(".sidebar-nav .nav-group");
+    for (var g = 0; g < groups.length; g++) {
+      groups[g].classList.remove("has-active");
+    }
+    if (best) {
+      best.classList.add("active");
+      best.setAttribute("aria-current", "page");
+      var parentGroup = best.closest(".nav-group");
+      if (parentGroup) {
+        parentGroup.classList.add("has-active");
+        setNavGroupOpen(parentGroup, true, false);
+      }
+    }
+    refreshNavCounts();
+  }
+
+  function setNavBadge(id, count) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    if (count > 0) {
+      el.textContent = count > 99 ? "99+" : String(count);
+      el.hidden = false;
+    } else {
+      el.hidden = true;
+    }
+  }
+
+  // Counts shown beside menu items: new leads, follow-ups due, low stock.
+  function refreshNavCounts() {
+    var crm = window.SeagoCrmData && window.SeagoCrmData.counts ? window.SeagoCrmData.counts() : null;
+    var inv = window.SeagoInvData && window.SeagoInvData.counts ? window.SeagoInvData.counts() : null;
+    if (crm) {
+      setNavBadge("navBadgeLeads", crm.newLeads);
+      setNavBadge("navBadgeFollowups", crm.followupsDue);
+      setNavBadge("navBadgeCrm", crm.newLeads + crm.followupsDue);
+    }
+    if (inv) {
+      setNavBadge("navBadgeLowStock", inv.lowStock);
+      setNavBadge("navBadgeInventory", inv.lowStock);
+    }
+  }
+
+  initNavGroups();
+  window.addEventListener("seago:data-changed", refreshNavCounts);
 
   function handleRouting() {
     if (!checkAuth()) {
@@ -682,12 +779,17 @@
     var id = parts[2] || "";
 
     if (root === "dashboard") {
-      pageTitle.textContent = "CMS Overview · All Website Pages";
+      pageTitle.textContent = "Dashboard";
       renderDashboard();
     } else if (root === "crm") {
-      pageTitle.textContent = "CRM & Customer Inquiries";
+      pageTitle.textContent = "CRM";
       if (window.SeagoCRM && typeof window.SeagoCRM.renderCrmScreen === "function") {
         window.SeagoCRM.renderCrmScreen(action, id);
+      }
+    } else if (root === "inventory") {
+      pageTitle.textContent = "Inventory";
+      if (window.SeagoInventory && typeof window.SeagoInventory.render === "function") {
+        window.SeagoInventory.render(action, id);
       }
     } else if (root === "pages") {
       var targetPage = action || "home";
@@ -756,12 +858,12 @@
 
     var header = createEl("div", { className: "page-header", style: { marginBottom: "12px" } });
     var info = createEl("div", { className: "page-header-info" });
-    info.appendChild(createEl("h1", { className: "page-header-title" }, "Seagö CMS Studio · Website Pages"));
+    info.appendChild(createEl("h1", { className: "page-header-title" }, "Website Pages"));
     info.appendChild(createEl("p", { className: "page-header-sub" }, "Select any website page below to visually edit headlines, copy, specs, and media."));
     header.appendChild(info);
 
     var headerActions = createEl("div", { className: "page-header-actions" });
-    var crmBtn = createEl("a", { className: "btn btn-primary btn-sm", href: "#/crm", style: { display: "inline-flex", alignItems: "center", gap: "6px" } });
+    var crmBtn = createEl("a", { className: "btn btn-primary btn-sm", href: "#/crm/overview", style: { display: "inline-flex", alignItems: "center", gap: "6px" } });
     crmBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg><span>CRM &amp; Inquiries</span>';
     var liveBtn = createEl("a", { className: "btn btn-outline-topbar btn-sm", href: "index.html", target: "_blank", rel: "noopener" });
     liveBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:5px; vertical-align:middle;"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg><span>Public Website</span>';
@@ -771,6 +873,13 @@
     headerActions.appendChild(liveBtn);
     headerActions.appendChild(backupBtn);
     header.appendChild(headerActions);
+
+    // Business snapshot (CRM + inventory) above the website pages
+    if (window.SeagoWS && typeof window.SeagoWS.renderSnapshot === "function") {
+      var snap = createEl("div");
+      window.SeagoWS.renderSnapshot(snap);
+      wrap.appendChild(snap);
+    }
     wrap.appendChild(header);
 
     // Quick Stats Ribbon
@@ -6711,11 +6820,19 @@
       matchedItems = [];
 
       var staticCommands = [
-        { title: "CMS Overview & All Pages", group: "Studio", tag: "Hub", route: "#/dashboard" },
-        { title: "CRM & Customer Inquiries", group: "CRM", tag: "Inquiries", route: "#/crm" },
-        { title: "WhatsApp & Unified Inbox", group: "CRM", tag: "Messages", route: "#/crm" },
-        { title: "Lead Pipeline & Opportunities", group: "CRM", tag: "Pipeline", route: "#/crm" },
-        { title: "Channel Integrations & Webhooks", group: "CRM", tag: "Config", route: "#/crm" },
+        { title: "Dashboard", group: "Studio", tag: "Hub", route: "#/dashboard" },
+        { title: "CRM Overview", group: "CRM", tag: "Pipeline", route: "#/crm/overview" },
+        { title: "Leads", group: "CRM", tag: "Enquiries", route: "#/crm/leads" },
+        { title: "Customers", group: "CRM", tag: "Directory", route: "#/crm/customers" },
+        { title: "Follow-ups", group: "CRM", tag: "Tasks", route: "#/crm/followups" },
+        { title: "Conversations", group: "CRM", tag: "Messages", route: "#/crm/inbox" },
+        { title: "Lead Sources", group: "CRM", tag: "Channels", route: "#/crm/integrations" },
+        { title: "Sales Team", group: "CRM", tag: "Settings", route: "#/crm/team" },
+        { title: "Inventory Overview", group: "Inventory", tag: "Stock", route: "#/inventory/overview" },
+        { title: "Items & Stock", group: "Inventory", tag: "Items", route: "#/inventory/items" },
+        { title: "Stock Movements", group: "Inventory", tag: "In / out", route: "#/inventory/movements" },
+        { title: "Serial Numbers", group: "Inventory", tag: "Units", route: "#/inventory/serials" },
+        { title: "Stock Locations", group: "Inventory", tag: "Warehouses", route: "#/inventory/locations" },
         { title: "Home Page (index.html)", group: "Pages", tag: "Live CMS", route: "#/pages/home" },
         { title: "Products & Motors (products.html)", group: "Pages", tag: "Live CMS", route: "#/pages/products" },
         { title: "+ Add New Outboard Motor", group: "Actions", tag: "Create", route: "#/motors/new" },

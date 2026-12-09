@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/admin.css">
-  <link rel="stylesheet" href="css/crm.css">
+  <link rel="stylesheet" href="css/workspace.css">
 </head>
 <body>
 
@@ -59,149 +59,110 @@
       <nav class="sidebar-nav-container" aria-label="Main admin navigation">
         <ul class="sidebar-nav" id="sidebarNav">
           <li>
-            <a href="#/dashboard" class="nav-link" data-route="/dashboard">
-              <div class="nav-link-left">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <rect x="3" y="3" width="7" height="7"></rect>
-                  <rect x="14" y="3" width="7" height="7"></rect>
-                  <rect x="14" y="14" width="7" height="7"></rect>
-                  <rect x="3" y="14" width="7" height="7"></rect>
-                </svg>
-                <span>CMS Overview</span>
-              </div>
+            <a href="#/dashboard" class="nav-link" data-route="/dashboard" data-exact="1">
+              <span class="nav-link-left">
+                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+                <span>Dashboard</span>
+              </span>
             </a>
           </li>
 
-          <li>
-            <a href="#/crm" class="nav-link" data-route="/crm" id="navCrm">
-              <div class="nav-link-left">
-                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="9" cy="7" r="4"></circle>
-                  <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-                  <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                </svg>
-                <span>CRM &amp; Inquiries</span>
-              </div>
-              <span class="nav-slug-badge">CRM</span>
-            </a>
-          </li>
-
-          <li class="sidebar-group-title">Website Pages (Live CMS)</li>
-
-          <li>
-            <a href="#/pages/home" class="nav-link" data-route="/pages/home">
-              <div class="nav-link-left">
-                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-                  <polyline points="9 22 9 12 15 12 15 22"></polyline>
-                </svg>
-                <span>Home Page</span>
-              </div>
-              <span class="nav-slug-badge">index.html</span>
-            </a>
-          </li>
-          <li>
-            <a href="#/pages/products" class="nav-link" data-route="/pages/products">
-              <div class="nav-link-left">
-                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                </svg>
-                <span>Products &amp; Motors</span>
-              </div>
-              <span class="nav-slug-badge">products.html</span>
-            </a>
-          </li>
-          <li>
-            <a href="#/pages/about" class="nav-link" data-route="/pages/about">
-              <div class="nav-link-left">
-                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <line x1="12" y1="16" x2="12" y2="12"></line>
-                  <line x1="12" y1="8" x2="12.01" y2="8"></line>
-                </svg>
-                <span>About &amp; Leadership</span>
-              </div>
-              <span class="nav-slug-badge">about.html</span>
-            </a>
-          </li>
-          <li>
-            <a href="#/pages/case-studies" class="nav-link" data-route="/pages/case-studies">
-              <div class="nav-link-left">
-                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
-                  <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
-                </svg>
-                <span>Field Case Studies</span>
-              </div>
-              <span class="nav-slug-badge">case-studies.html</span>
-            </a>
-          </li>
-          <li>
-            <a href="#/pages/gallery" class="nav-link" data-route="/pages/gallery">
-              <div class="nav-link-left">
-                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                  <polyline points="21 15 16 10 5 21"></polyline>
-                </svg>
-                <span>Media Gallery</span>
-              </div>
-              <span class="nav-slug-badge">gallery.html</span>
-            </a>
-          </li>
-          <li>
-            <a href="#/pages/contact" class="nav-link" data-route="/pages/contact">
-              <div class="nav-link-left">
-                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
-                </svg>
-                <span>Contact &amp; Showroom</span>
-              </div>
-              <span class="nav-slug-badge">contact.html</span>
-            </a>
-          </li>
-
-          <li class="sidebar-group-title">Global Settings</li>
-
-          <li>
-            <a href="#/site-settings" class="nav-link" data-route="/site-settings">
-              <div class="nav-link-left">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <circle cx="12" cy="12" r="3"></circle>
-                  <path d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41M4.93 19.07l1.41-1.41M19.07 19.07l-1.41-1.41M12 2v2M12 20v2M2 12h2M20 12h2"></path>
-                </svg>
-                <span>Header &amp; Footer</span>
-              </div>
-            </a>
-          </li>
-          <li>
-            <a href="#/data" class="nav-link" data-route="/data">
-              <div class="nav-link-left">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
-                  <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
-                  <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
-                </svg>
-                <span>Export &amp; Backups</span>
-              </div>
-            </a>
-          </li>
-          <li class="sidebar-sep" aria-hidden="true"></li>
-          <li>
-            <button class="nav-link nav-btn" id="logoutBtn" type="button">
-              <div class="nav-link-left">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                  <polyline points="16 17 21 12 16 7"></polyline>
-                  <line x1="21" y1="12" x2="9" y2="12"></line>
-                </svg>
-                <span>Sign Out</span>
-              </div>
+          <!-- CRM -->
+          <li class="nav-group" data-group="crm">
+            <button type="button" class="nav-group-toggle" aria-expanded="false" aria-controls="navGroupCrm">
+              <span class="nav-link-left">
+                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                <span>CRM</span>
+              </span>
+              <span class="nav-group-meta">
+                <span class="nav-count-badge" id="navBadgeCrm" hidden></span>
+                <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </span>
             </button>
+            <ul class="nav-sub" id="navGroupCrm">
+              <li><a href="#/crm/overview" class="nav-link nav-sublink" data-route="/crm/overview" data-alias="/crm"><span>Overview</span></a></li>
+              <li><a href="#/crm/leads" class="nav-link nav-sublink" data-route="/crm/leads"><span>Leads</span><span class="nav-count-badge" id="navBadgeLeads" hidden></span></a></li>
+              <li><a href="#/crm/customers" class="nav-link nav-sublink" data-route="/crm/customers"><span>Customers</span></a></li>
+              <li><a href="#/crm/followups" class="nav-link nav-sublink" data-route="/crm/followups" data-alias="/crm/tasks"><span>Follow-ups</span><span class="nav-count-badge is-alert" id="navBadgeFollowups" hidden></span></a></li>
+              <li><a href="#/crm/inbox" class="nav-link nav-sublink" data-route="/crm/inbox"><span>Conversations</span></a></li>
+              <li><a href="#/crm/integrations" class="nav-link nav-sublink" data-route="/crm/integrations"><span>Lead Sources</span></a></li>
+            </ul>
+          </li>
+
+          <!-- INVENTORY -->
+          <li class="nav-group" data-group="inventory">
+            <button type="button" class="nav-group-toggle" aria-expanded="false" aria-controls="navGroupInventory">
+              <span class="nav-link-left">
+                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+                <span>Inventory</span>
+              </span>
+              <span class="nav-group-meta">
+                <span class="nav-count-badge is-alert" id="navBadgeInventory" hidden></span>
+                <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </span>
+            </button>
+            <ul class="nav-sub" id="navGroupInventory">
+              <li><a href="#/inventory/overview" class="nav-link nav-sublink" data-route="/inventory/overview" data-alias="/inventory"><span>Overview</span></a></li>
+              <li><a href="#/inventory/items" class="nav-link nav-sublink" data-route="/inventory/items"><span>Items &amp; Stock</span><span class="nav-count-badge is-alert" id="navBadgeLowStock" hidden></span></a></li>
+              <li><a href="#/inventory/movements" class="nav-link nav-sublink" data-route="/inventory/movements"><span>Stock Movements</span></a></li>
+              <li><a href="#/inventory/serials" class="nav-link nav-sublink" data-route="/inventory/serials"><span>Serial Numbers</span></a></li>
+              <li><a href="#/inventory/locations" class="nav-link nav-sublink" data-route="/inventory/locations"><span>Locations</span></a></li>
+            </ul>
+          </li>
+
+          <!-- WEBSITE CMS -->
+          <li class="nav-group" data-group="website">
+            <button type="button" class="nav-group-toggle" aria-expanded="false" aria-controls="navGroupWebsite">
+              <span class="nav-link-left">
+                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                <span>Website</span>
+              </span>
+              <span class="nav-group-meta">
+                <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </span>
+            </button>
+            <ul class="nav-sub" id="navGroupWebsite">
+              <li><a href="#/pages/home" class="nav-link nav-sublink" data-route="/pages/home"><span>Home Page</span></a></li>
+              <li><a href="#/pages/products" class="nav-link nav-sublink" data-route="/pages/products" data-alias="/motors"><span>Products &amp; Motors</span></a></li>
+              <li><a href="#/pages/about" class="nav-link nav-sublink" data-route="/pages/about"><span>About &amp; Leadership</span></a></li>
+              <li><a href="#/pages/case-studies" class="nav-link nav-sublink" data-route="/pages/case-studies"><span>Case Studies</span></a></li>
+              <li><a href="#/pages/gallery" class="nav-link nav-sublink" data-route="/pages/gallery"><span>Media Gallery</span></a></li>
+              <li><a href="#/pages/contact" class="nav-link nav-sublink" data-route="/pages/contact"><span>Contact &amp; Showroom</span></a></li>
+            </ul>
+          </li>
+
+          <!-- SETTINGS -->
+          <li class="nav-group" data-group="settings">
+            <button type="button" class="nav-group-toggle" aria-expanded="false" aria-controls="navGroupSettings">
+              <span class="nav-link-left">
+                <svg class="nav-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                <span>Settings</span>
+              </span>
+              <span class="nav-group-meta">
+                <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"></polyline></svg>
+              </span>
+            </button>
+            <ul class="nav-sub" id="navGroupSettings">
+              <li><a href="#/site-settings" class="nav-link nav-sublink" data-route="/site-settings"><span>Header &amp; Footer</span></a></li>
+              <li><a href="#/crm/team" class="nav-link nav-sublink" data-route="/crm/team"><span>Sales Team</span></a></li>
+              <li><a href="#/data" class="nav-link nav-sublink" data-route="/data"><span>Export &amp; Backups</span></a></li>
+            </ul>
           </li>
         </ul>
       </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <span class="sidebar-user-avatar" aria-hidden="true">A</span>
+          <span class="sidebar-user-text">
+            <strong>Admin</strong>
+            <small>admin@seago.in</small>
+          </span>
+        </div>
+        <button class="sidebar-signout" id="logoutBtn" type="button" title="Sign out" aria-label="Sign out">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+        </button>
+      </div>
     </aside>
 
     <!-- TOPBAR -->
@@ -289,12 +250,11 @@
   <!-- SCRIPTS (ES5 Callback Architecture) -->
   <script src="js/admin-store.js"></script>
   <script src="js/admin-seed.js"></script>
-  <script src="js/crm/crm-mock-data.js"></script>
-  <script src="js/crm/crm-api-service.js"></script>
-  <script src="js/crm/crm-state.js"></script>
-  <script src="js/crm/crm-components.js"></script>
+  <script src="js/ws/ws-core.js"></script>
+  <script src="js/crm/crm-data.js"></script>
   <script src="js/crm/crm-views.js"></script>
-  <script src="js/admin-crm.js"></script>
+  <script src="js/inventory/inv-data.js"></script>
+  <script src="js/inventory/inv-views.js"></script>
   <script src="js/admin.js" defer></script>
 </body>
 </html>
